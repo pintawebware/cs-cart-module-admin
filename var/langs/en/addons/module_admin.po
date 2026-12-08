@@ -1,13 +1,125 @@
 msgid ""
 msgstr "Project-Id-Version: tygh\n"
 "Content-Type: text/plain; charset=UTF-8\n"
-"Language-Team: Russian\n"
-"Language: ru_RU\n"
+"Language-Team: English\n"
+"Language: en_US\n"
 
-msgctxt "Addons::name::module-admin"
+msgctxt "Addons::name::module_admin"
 msgid "CS-CART MODULE ADMIN"
 msgstr "CS-CART MODULE ADMIN"
 
-msgctxt "SettingsOptions::module_admin::is_multivendor"
-msgid "Is the site a multi vendor ?"
-msgstr "Is the site a multi vendor ?"
+msgctxt "Languages::module_admin.devices"
+msgid "Devices"
+msgstr "Devices"
+
+msgctxt "Languages::module_admin.token"
+msgid "Token"
+msgstr "Token"
+
+msgctxt "Languages::module_admin.os"
+msgid "OS"
+msgstr "OS"
+
+msgctxt "Languages::module_admin.device_name"
+msgid "Device Name"
+msgstr "Device Name"
+
+msgctxt "Languages::module_admin.last_login"
+msgid "Last Login"
+msgstr "Last Login"
+
+msgctxt "Languages::module_admin.device_model"
+msgid "Device model"
+msgstr "Device model"
+
+msgctxt "Languages::module_admin.created_at"
+msgid "Created at"
+msgstr "Created at"
+
+msgctxt "Languages::module_admin.device_deleted"
+msgid "Device has been deleted"
+msgstr "Device has been deleted"
+
+msgctxt "Languages::module_admin.error_deleting_device"
+msgid "Device has not been deleted"
+msgstr "Device has not been deleted"
+
+msgctxt "Languages::module_admin.error_push_limit"
+msgid "The monthly limit for sending push notifications has been exceeded. To continue sending, purchase the premium version of the mobile application."
+msgstr "The monthly limit for sending push notifications has been exceeded. To continue sending, purchase the premium version of the mobile application."
+
+msgctxt "Languages::module_admin.summary_cron_hint"
+msgid "Call this URL from cron every 15 minutes. After the push time it builds yesterday's summary and sends one push per store per day. Keep the URL secret."
+msgstr "Call this URL from cron every 15 minutes. After the push time it builds yesterday's summary and sends one push per store per day. Keep the URL secret."
+
+msgctxt "Languages::module_admin.mobile_menu"
+msgid "Mobile app connection (QR)"
+msgstr "Mobile app connection (QR)"
+
+msgctxt "Languages::module_admin.mobile_title"
+msgid "Mobile app connection (QR)"
+msgstr "Mobile app connection (QR)"
+
+msgctxt "Languages::module_admin.pair_intro"
+msgid "Create a one-time code for the logged-in administrator and scan the QR in the mobile app. The code works once and expires in 10 minutes; the admin password is not typed into the app."
+msgstr "Create a one-time code for the logged-in administrator and scan the QR in the mobile app. The code works once and expires in 10 minutes; the admin password is not typed into the app."
+
+msgctxt "Languages::module_admin.pair_device_name"
+msgid "Device name (optional)"
+msgstr "Device name (optional)"
+
+msgctxt "Languages::module_admin.pair_create"
+msgid "Create connection"
+msgstr "Create connection"
+
+msgctxt "Languages::module_admin.pair_payload"
+msgid "Connection data (to paste if the QR cannot be scanned)"
+msgstr "Connection data (to paste if the QR cannot be scanned)"
+
+msgctxt "Languages::module_admin.pair_code"
+msgid "Code"
+msgstr "Code"
+
+msgctxt "Languages::module_admin.pair_expires"
+msgid "valid for 10 minutes, single use"
+msgstr "valid for 10 minutes, single use"
+
+msgctxt "Languages::module_admin.pair_error"
+msgid "Could not create the connection."
+msgstr "Could not create the connection."
+
+msgctxt "Languages::module_admin.connections"
+msgid "Mobile connections"
+msgstr "Mobile connections"
+
+msgctxt "Languages::module_admin.connection_admin"
+msgid "Administrator"
+msgstr "Administrator"
+
+msgctxt "Languages::module_admin.connection_last_used"
+msgid "Last used"
+msgstr "Last used"
+
+msgctxt "Languages::module_admin.connection_revoke"
+msgid "Revoke"
+msgstr "Revoke"
+
+msgctxt "Languages::module_admin.connection_revoke_confirm"
+msgid "Revoke this connection? The app will have to be paired again."
+msgstr "Revoke this connection? The app will have to be paired again."
+
+msgctxt "Languages::module_admin.connection_revoked"
+msgid "Connection revoked."
+msgstr "Connection revoked."
+
+msgctxt "Languages::module_admin.connection_not_found"
+msgid "Connection not found."
+msgstr "Connection not found."
+
+msgctxt "Languages::module_admin.no_connections"
+msgid "No mobile connections yet."
+msgstr "No mobile connections yet."
+
+msgctxt "Languages::module_admin.never"
+msgid "never"
+msgstr "never"

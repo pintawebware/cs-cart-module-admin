@@ -1,6 +1,6 @@
 # Installation Instructions:
 
-1. Download add-on from github by [link](https://github.com/pintawebware/cs-cart-module-admin/releases/download/2.0/cs-cart-module-admin.zip)
+1. Download add-on from github by [link](https://github.com/pintawebware/cs-cart-module-admin/releases/download/4.0/cs-cart-module-admin.zip)
 
 2. Go to "Manage add-ons" (Add-ons -> Manage Add-ons)
 ![2 step](http://joxi.net/KAgXLvLTgN7qjr.jpg)

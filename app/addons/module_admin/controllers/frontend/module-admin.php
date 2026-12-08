@@ -3,13 +3,17 @@
 //use Tygh\Helpdesk;
 use Tygh\Registry;
 //use Tygh\Development;
+use Tygh\Languages\Languages;
 
-if (!defined('BOOTSTRAP')) { die('Access denied'); }
-// http://cs-cart.pixy.pro/index.php?dispatch=module-admin.login
-// https://www.cs-cart.ru/docs/4.5.x/developer_guide/core/db/functions.html#db-query-sql
-// http://docs.cs-cart.com/4.0.x/core/db/db_placeholders.html
-// https://www.cs-cart.ru/docs/4.2.x/developer/instruments/database/placeholders.html#w-where
-// apidoc -i app/addons/module_admin/controllers/frontend/ -o apidoc/
+if (!defined('BOOTSTRAP')) {
+    die('Access denied');
+}
+
+// cron entry (GET): authenticated by its own secret, returns no store data
+if ($mode == 'summarycron') {
+    fn_module_admin_summary_handle_cron();
+}
+
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $API_VERSION = 2.0;
     $API_VERSION_SECOND = 2.0;
@@ -19,62 +23,97 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiName Login
      * @apiGroup Login
      *
-     * @apiParam {String} username User unique username.
-     * @apiParam {Number} password User's  password.
-     * @apiParam {String} os_type User's device's os_type for firebase notifications.
+     * @apiParam {String} username     User unique username.
+     * @apiParam {Number} password     User's password.
+     * @apiParam {String} os_type      User's device's os_type for firebase notifications.
      * @apiParam {String} device_token User's device's token for firebase notifications.
      *
-     * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {String} token  Token.
-     * @apiSuccess {String} token  Token.
+     * @apiSuccess {Number}  version        Current API version.
+     * @apiSuccess {Boolean} status         Status of the operation
+     * @apiSuccess {Object}  response       Response object
+     * @apiSuccess {String}  response.token Token.
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
-     *   {
-     *       "version": 1.0,
-     *       "response":
-     *       {
-     *          "token": "e9cf23a55429aa79c3c1651fe698ed7b",
-     *       }
-     *       "status": true
-     *   }
+     *     {
+     *         "version": 1.0,
+     *         "response":
+     *         {
+     *            "token": "e9cf23a55429aa79c3c1651fe698ed7b"
+     *         }
+     *         "status": true
+     *     }
      *
      * @apiErrorExample Error-Response:
-     *
+     *     HTTP/1.1 200 OK
      *     {
-     *       "error": "Incorrect username or password",
-     *       "version": 1.0,
-     *       "Status" : false
+     *         "error": "Incorrect username or password",
+     *         "version": 1.0,
+     *         "status" : false
      *     }
      *
      */
-    if ( $mode == 'login' ) {
+    if ($mode == 'dailysummary') {
+        fn_module_admin_summary_handle_request();
+    }
+
+    // Products at or below the low-stock threshold. See docs/mobile-low-stock-api.md
+    if ($mode == 'lowstock') {
+        fn_module_admin_low_stock_handle_request();
+    }
+
+    // Find a product or an order by a scanned code. See docs/mobile-scan-api.md
+    if ($mode == 'scan') {
+        fn_module_admin_scan_handle_request();
+    }
+
+    // One-time pairing code (made in the admin panel, shown as a QR) -> per-device token. See docs/mobile-pairing-api.md
+    if ($mode == 'pair') {
+        fn_answer(fn_module_admin_pair(is_string($_REQUEST['code'] ?? null) ? $_REQUEST['code'] : '', is_string($_REQUEST['device_name'] ?? null) ? $_REQUEST['device_name'] : ''));
+    }
+
+    if ($mode == 'login') {
+        fn_module_admin_ensure_schema();
         $response = $_REQUEST;
-        $auth_params = fn_get_user_params( $response['username'], $response['password'] );
+        $username = is_string($response['username'] ?? null) ? $response['username'] : '';
+        $auth_params = [
+            'user_login' => $username,
+            'password' => is_string($response['password'] ?? null) ? $response['password'] : '',
+        ];
+        // Lookup only; the password is verified below, after the lockout check.
         list($status, $user_data, $user_login, $password, $salt) = fn_auth_routines($auth_params, $auth);
 
+        $key = !empty($user_data['user_id']) ? 'u' . (int) $user_data['user_id'] : 'n' . substr(hash('sha256', mb_strtolower(trim($username))), 0, 63);
+        $retry_after = fn_module_admin_login_begin($key);
+        if ($retry_after > 0) {
+            header('Retry-After: ' . $retry_after);
+            fn_answer([
+                'error' => 'Too many login attempts, try again later',
+                'error_code' => 'too_many_attempts',
+                'retry_after' => $retry_after,
+                'version' => $API_VERSION,
+                'status' => false,
+            ]);
+        }
+
         // Login incorrect
-        if (empty($user_data) || empty($password) || fn_generate_salted_password($password, $salt) != $user_data['password']) {
-            fn_log_event('users', 'failed_login', array (
-                'user' => $response['username']
-            ));
+        if (
+            empty($user_data)
+            || empty($password)
+            || !$status
+            || !in_array($user_data['user_type'], ['A', 'V'], true)
+            || (function_exists('fn_user_password_verify') ?
+                !fn_user_password_verify((int) $user_data['user_id'], $password, (string) $user_data['password'], (string) $salt) :
+                !hash_equals((string) $user_data['password'], (string) fn_generate_salted_password($password, $salt)))
+        ) {
+            fn_log_event('users', 'failed_login', [
+                'user' => $username,
+            ]);
             fn_answer(['error' => 'Incorrect username or password', 'version' => $API_VERSION, 'status' => false]);
         }
-        $user_id = fn_is_user_exists(0, array('email' => $response['username']));
-        $userDevices = fn_get_users_devices( $user_id );
-        if ( isset($response['device_token']) && !empty($response['device_token'] && isset($response['os_type']) && !empty($response['os_type'])) ) {
-            $counter = 0;
-            foreach ( $userDevices as $device ) {
-                if ( $response['device_token'] == $device['device_token'] ) {
-                    $counter++;
-                }
-            }
-            if ( $counter == 0 ) {
-                fn_set_user_device($user_id, $response['device_token'], $response['os_type'] );
-            }
-        }
-        $token = fn_get_user_token($user_id);
-        fn_answer( ['version' => $API_VERSION, 'response' => ['token' => implode($token)], 'status' => true] );
+        fn_module_admin_login_succeeded($key);
+        $token = fn_get_user_token((int) $user_data['user_id']);
+        fn_answer(['version' => $API_VERSION, 'response' => ['token' => $token], 'status' => true]);
     }
 
     /**
@@ -83,60 +122,62 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiName getClientInfo
      * @apiGroup Get clients info
      *
-     * @apiParam {Token} token your unique token.
-     * @apiParam {Number} client_id unique client ID.
+     * @apiParam {Token}  token     Your unique token.
+     * @apiParam {Number} client_id Unique client ID.
      *
-     * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {Number} client_id  ID of the client.
-     * @apiSuccess {String} fio     Client's FIO.
-     * @apiSuccess {Number} total  Total sum of client's orders.
-     * @apiSuccess {Number} quantity  Total quantity of client's orders.
-     * @apiSuccess {String} email  Client's email.
-     * @apiSuccess {String} phone  Client's telephone.
-     * @apiSuccess {String} currency_code  Default currency of the shop.
-     * @apiSuccess {Number} cancelled  Total quantity of cancelled orders.
-     * @apiSuccess {Number} completed  Total quantity of completed orders.
+     * @apiSuccess {Boolean} status                 Status of the operation
+     * @apiSuccess {Number}  version                Current API version.
+     * @apiSuccess {Object}  response               Response object
+     * @apiSuccess {Number}  response.client_id     ID of the client.
+     * @apiSuccess {String}  response.fio           Client's FIO.
+     * @apiSuccess {Number}  response.total         Total sum of client's orders.
+     * @apiSuccess {Number}  response.quantity      Total quantity of client's orders.
+     * @apiSuccess {String}  response.email         Client's email.
+     * @apiSuccess {String}  response.phone         Client's telephone.
+     * @apiSuccess {String}  response.currency_code Default currency of the shop.
+     * @apiSuccess {Number}  response.cancelled     Total quantity of cancelled orders.
+     * @apiSuccess {Number}  response.completed     Total quantity of completed orders.
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
-     * {
-     *   "Response"
-     *   {
-     *         "client_id" : "88",
-     *         "fio" : "Anton Kiselev",
-     *         "total" : "1006.00",
-     *         "quantity" : "5",
-     *         "cancelled" : "1",
-     *         "completed" : "2",
-     *         "email" : "client@mail.ru",
-     *         "currency_code": "UAH",
-     *         "phone" : "13456789"
-     *   },
-     *   "Status" : true,
-     *   "version": 1.0
-     * }
+     *     {
+     *         "response": {
+     *               "client_id": "88",
+     *               "fio": "Anton Kiselev",
+     *               "total": "1006.00",
+     *               "quantity": "5",
+     *               "cancelled": "1",
+     *               "completed": "2",
+     *               "email": "client@mail.ru",
+     *               "currency_code": "UAH",
+     *               "phone": "13456789"
+     *         },
+     *         "status": true,
+     *         "version": 1.0
+     *     }
      * @apiErrorExample Error-Response:
-     * {
-     *      "Error" : "Not one client found",
-     *      "version": 1.0,
-     *      "Status" : false
-     * }
+     *     HTTP/1.1 200 OK
+     *     {
+     *         "error": "Not one client found",
+     *         "version": 1.0,
+     *         "status": false
+     *     }
      *
      *
      */
-    if ( $mode == 'clientinfo' ) {
+    if ($mode == 'clientinfo') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['client_id']) && !empty($response['client_id']) ) {
+        if (!empty($response['client_id'])) {
             $client_id = $response['client_id'];
             $clientInfo = fn_get_client_info($client_id);
             fn_answer([
                 'version'   => $API_VERSION,
                 'response'  => $clientInfo,
-                'status' => true
+                'status' => true,
             ]);
         } else {
             fn_answer(['version' => $API_VERSION, 'error' => 'You have not specified ID', 'status' => false]);
@@ -149,97 +190,99 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiName clientorders
      * @apiGroup Get clients info
      *
-     * @apiParam {Token} token your unique token.
-     * @apiParam {Number} client_id unique client ID.
-     * @apiParam {String} sort param for sorting orders(total/date_added/completed/cancelled).
+     * @apiParam {Token}  token     Your unique token.
+     * @apiParam {Number} client_id Unique client ID.
+     * @apiParam {String} sort      Param for sorting orders (total/date_added/completed/cancelled).
      *
-     * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {Number} order_id  ID of the order.
-     * @apiSuccess {Number} order_number  Number of the order.
-     * @apiSuccess {String} status  Status of the order.
-     * @apiSuccess {String} currency_code  Default currency of the shop.
-     * @apiSuccess {Number} total  Total sum of the order.
-     * @apiSuccess {Date} date_added  Date added of the order.
+     * @apiSuccess {Boolean}  status                        Status of the operation
+     * @apiSuccess {Number}   version                       Current API version.
+     * @apiSuccess {Object}   response                      Response object
+     * @apiSuccess {Object[]} response.orders               Array of orders
+     * @apiSuccess {Number}   response.orders.order_id      ID of the order.
+     * @apiSuccess {Number}   response.orders.order_number  Number of the order.
+     * @apiSuccess {String}   response.orders.status        Status of the order.
+     * @apiSuccess {String}   response.orders.currency_code Default currency of the shop.
+     * @apiSuccess {Number}   response.orders.total         Total sum of the order.
+     * @apiSuccess {Date}     response.orders.date_added    Date added of the order.
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
-     * {
-     *   "Response"
-     *   {
-     *       "orders":
-     *          {
-     *             "order_id" : "1",
-     *             "order_number" : "1",
-     *             "status" : "Complete",
-     *             "currency_code": "UAH",
-     *             "total" : "106.00",
-     *             "date_added" : "2016-12-09 16:17:02"
-     *          },
-     *          {
-     *             "order_id" : "2",
-     *             "order_number" : "2",
-     *             "currency_code": "UAH",
-     *             "status" : "Canceled",
-     *             "total" : "506.00",
-     *             "date_added" : "2016-10-19 16:00:00"
-     *          }
-     *    },
-     *    "Status" : true,
-     *    "version": 1.0
-     * }
+     *     {
+     *         "response": {
+     *             "orders": [
+     *                 {
+     *                     "order_id": "1",
+     *                     "order_number": "1",
+     *                     "status": "Complete",
+     *                     "currency_code": "UAH",
+     *                     "total": "106.00",
+     *                     "date_added": "2016-12-09 16:17:02"
+     *                 },
+     *                 {
+     *                     "order_id": "2",
+     *                     "order_number": "2",
+     *                     "currency_code": "UAH",
+     *                     "status": "Canceled",
+     *                     "total": "506.00",
+     *                     "date_added": "2016-10-19 16:00:00"
+     *                 }
+     *             ]
+     *         },
+     *         "status": true,
+     *         "version": 1.0
+     *     }
      * @apiErrorExample Error-Response:
-     * {
-     *      "Error" : "You have not specified ID",
-     *      "version": 1.0,
-     *      "Status" : false
-     * }
+     *     HTTP/1.1 200 OK
+     *     {
+     *         "error": "You have not specified ID",
+     *         "version": 1.0,
+     *         "status": false
+     *     }
      *
      *
      */
-    if ( $mode == 'clientorders' ) {
+    if ($mode == 'clientorders') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
 
         $query = "SELECT * FROM ?:orders WHERE user_id = ?i";
-        if ( ( Registry::get('settings.module_admin.general.is_multivendor') == 'Y' ) || ( Registry::get('addons.module-admin.is_multivendor') == 'Y' ) ) {
-            $userId = fn_get_user_id_by_token( $_REQUEST['token'] );
-            $company = fn_get_company_id_user_type_by_token( $userId );
-            if ( $company['user_type'] != 'A' )
-                $query .= " and company_id = " . $company['company_id'];
+        $company_id = fn_get_vendor_company();
+        if ($company_id) {
+            $query .= " AND company_id = " . $company_id;
         }
-        if ( isset($response['client_id']) && !empty($response['client_id']) ) {
+        if (!empty($response['client_id'])) {
             $client_id = $response['client_id'];
-            if ( isset($response['sort']) && !empty($response['sort']) ) {
-                switch ( $response['sort'] ) {
+            if (!empty($response['sort'])) {
+                switch ($response['sort']) {
                     case 'total':
-                        $clientOrders = db_get_array( $query ." ORDER BY total DESC", $client_id);
+                        $clientOrders = db_get_array($query . " ORDER BY total DESC", $client_id);
                         break;
-                    case 'date_added' :
+                    case 'date_added':
                         $sort = '';
-                        $clientOrders = db_get_array( $query ." ORDER BY timestamp DESC", $client_id);
+                        $clientOrders = db_get_array($query . " ORDER BY timestamp DESC", $client_id);
                         break;
-                    case 'completed'  :
-                        $clientOrders = db_get_array( $query ." ORDER BY FIELD(status,'c') DESC", $client_id);
+                    case 'completed':
+                        $clientOrders = db_get_array($query . " ORDER BY FIELD(status, 'c') DESC", $client_id);
                         break;
-                    case 'cancelled'  :
-                        $clientOrders = db_get_array( $query ." ORDER BY FIELD(status,'d') DESC", $client_id, 'D');
+                    case 'cancelled':
+                        $clientOrders = db_get_array($query . " ORDER BY FIELD(status, 'd') DESC", $client_id, 'D');
                         break;
-                    default :
-                        $clientOrders = db_get_array( $query ." ORDER BY timestamp DESC", $client_id);
+                    default:
+                        $clientOrders = db_get_array($query . " ORDER BY timestamp DESC", $client_id);
                 }
             } else {
-                $clientOrders = db_get_array($query . " ORDER BY timestamp DESC", $client_id );
+                $clientOrders = db_get_array($query . " ORDER BY timestamp DESC", $client_id);
             }
-            $orders['orders'] = fn_get_client_orders( $clientOrders );
+            $orders['orders'] = fn_get_client_orders($clientOrders);
 
-            if ( count($orders['orders']) ) {
+            if (count($orders['orders'])) {
                 fn_answer([
                     'response'  => $orders,
                     'version'   => $API_VERSION,
-                    'status' => true
+                    'status' => true,
                 ]);
             } else {
                 fn_answer(['version' => $API_VERSION, 'response' => ['orders' => []], 'status' => true]);
@@ -255,156 +298,74 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiName getOrderHistory
      * @apiGroup Get orders info
      *
-     * @apiParam {Number} order_id unique order ID.
-     * @apiParam {Token} token your unique token.
+     * @apiParam {Number} order_id Unique order ID.
+     * @apiParam {Token}  token    Your unique token.
      *
-     * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {String} name     Status of the order.
-     * @apiSuccess {String} order_status_id  ID of the status of the order.
-     * @apiSuccess {Date} date_added  Date of adding status of the order.
-     * @apiSuccess {String} comment  Some comment added from manager.
-     * @apiSuccess {Array} statuses  Statuses list for order.
+     * @apiSuccess {Number}   version                           Current API version.
+     * @apiSuccess {Boolean}  status                            Status of the operation
+     * @apiSuccess {Object}   response                          Response object
+     * @apiSuccess {Object[]} response.orders                   Order history
+     * @apiSuccess {String}   response.orders.name              Status of the order.
+     * @apiSuccess {String}   response.orders.order_status_id   ID of the status of the order.
+     * @apiSuccess {Date}     response.orders.date_added        Date of adding status of the order.
+     * @apiSuccess {Object[]} response.statuses                 Statuses list for orders
+     * @apiSuccess {String}   response.statuses.name            Status name
+     * @apiSuccess {String}   response.statuses.order_status_id Status ID
+     * @apiSuccess {String}   response.statuses.language_id     Language ID
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
-     *       {
-     *           "response":
-     *               {
-     *                   "orders":
-     *                      {
-     *                          {
-     *                              "name": "Отклонен",
-     *                              "order_status_id": "5",
-     *                              "date_added": "2017-05-07 16:05:37"
-     *                          },
-     *                       },
-     *                    "statuses":
-     *                        {
-     *                          {
-     *                               "name": "Обработан",
-     *                               "order_status_id": "1",
-     *                               "language_id": "1"
-     *                           },
-     *                           {
-     *                               "name": "Выполнен",
-     *                               "order_status_id": "2",
-     *                               "language_id": "1"
-     *                           },
-     *                         }
-     *               },
-     *           "status": true,
-     *           "version": 1.0
-     *       }
-     * @apiErrorExample Error-Response:
-     *
      *     {
-     *          "error": "Can not found any statuses for order with id = 5",
-     *          "version": 1.0,
-     *          "Status" : false
+     *         "response": {
+     *             "orders": [
+     *                 {
+     *                     "name": "Отклонен",
+     *                     "order_status_id": "5",
+     *                     "date_added": "2017-05-07 16:05:37"
+     *                 }
+     *             ],
+     *             "statuses": [
+     *                 {
+     *                     "name": "Обработан",
+     *                     "order_status_id": "1",
+     *                     "language_id": "1"
+     *                 },
+     *                 {
+     *                     "name": "Выполнен",
+     *                     "order_status_id": "2",
+     *                     "language_id": "1"
+     *                 }
+     *             ]
+     *         },
+     *         "status": true,
+     *         "version": 1.0
+     *     }
+     * @apiErrorExample Error-Response:
+     *     HTTP/1.1 200 OK
+     *     {
+     *         "error": "Can not found any statuses for order with id = 5",
+     *         "version": 1.0,
+     *         "status": false
      *     }
      */
-    if ( $mode == 'orderhistory' ) {
+    if ($mode == 'orderhistory') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['order_id']) && !empty($response['order_id']) ) {
+        if (!empty($response['order_id'])) {
             $orderId = $response['order_id'];
-            $orderHistory = fn_get_order_history($orderId);
-            fn_answer(['version' => $API_VERSION, 'response' => $orderHistory, 'status' => true]);
+            $orderHistory = fn_mobile_admin_get_order_history($orderId);
+            $orders = fn_get_order_by_id($orderId);
+            $orderHistory['orders'][0]['comment'] = $orders['notes'];
+            if (empty($orderHistory)) {
+                fn_answer(['version' => $API_VERSION, 'error' => 'Can not found any statuses for order with id = ' . $orderId, 'status' => false]);
+            } else {
+                fn_answer(['version' => $API_VERSION, 'response' => $orderHistory, 'status' => true]);
+            }
         } else {
             fn_answer(['version' => $API_VERSION, 'error' => 'You have not specified ID', 'status' => false]);
-        }
-    }
-
-
-    /**
-     * @api {post} deletedevicetoken  Delete User Device Token
-     * @apiVersion 1.0.0
-     * @apiName deleteUserDeviceToken
-     * @apiGroup Tokens
-     *
-     * @apiParam {String} old_token User's device's token for firebase notifications.
-     *
-     * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {Boolean} status  true.
-     *
-     * @apiSuccessExample Success-Response:
-     *     HTTP/1.1 200 OK
-     *   {
-     *       "response":
-     *       {
-     *          "status": true,
-     *          "version": 1.0
-     *       }
-     *   }
-     *
-     * @apiErrorExample Error-Response:
-     *
-     *     {
-     *       "error": "Missing some params",
-     *       "version": 1.0,
-     *       "Status" : false
-     *     }
-     *
-     */
-    if ( $mode == 'deletedevicetoken' ) {
-        $response = $_REQUEST;
-        if ( isset( $response['old_token'] ) && !empty($response['old_token']) ) {
-            $deleteToken = fn_delete_user_device_token( $response['old_token'] );
-            if ( $deleteToken !== false ) {
-                fn_answer(['response' => ['version' => $API_VERSION, 'status' => true]]);
-            } else {
-                fn_answer(['version' => $API_VERSION, 'error' => 'Can not find your token', 'status' => false]);
-            }
-        } else {
-            fn_answer(['version' => $API_VERSION, 'error' => 'Missing some params', 'status' => false]);
-        }
-    }
-
-    /**
-     * @api {post} updatedevicetoken  Update User Device Token
-     * @apiVersion 1.0.0
-     * @apiName updateUserDeviceToken
-     * @apiGroup Tokens
-     *
-     * @apiParam {String} new_token User's device's new token for firebase notifications.
-     * @apiParam {String} old_token User's device's old token for firebase notifications.
-     *
-     * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {Boolean} status  true.
-     *
-     * @apiSuccessExample Success-Response:
-     *     HTTP/1.1 200 OK
-     *   {
-     *       "response":
-     *       {
-     *          "status": true,
-     *          "version": 1.0
-     *       }
-     *   }
-     *
-     * @apiErrorExample Error-Response:
-     *
-     *     {
-     *       "error": "Missing some params",
-     *       "version": 1.0,
-     *       "Status" : false
-     *     }
-     *
-     */
-    if ( $mode == 'updatedevicetoken' ) {
-        $response = $_REQUEST;
-        if ( isset($response['old_token']) && !empty($response['old_token']) &&   isset($response['new_token']) && !empty($response['new_token']) ) {
-            $updateToken = fn_update_user_device_token( $response['old_token'], $response['new_token']);
-            if ( $updateToken !== false ) {
-                fn_answer(['response' => ['version' => $API_VERSION, 'status' => true]]);
-            } else {
-                fn_answer(['version' => $API_VERSION, 'error' => 'Can not find your token', 'status' => false]);
-            }
-        } else {
-            fn_answer(['version' => $API_VERSION, 'error' => 'Missing some params', 'status' => false]);
         }
     }
 
@@ -414,47 +375,47 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiName paymentanddelivery
      * @apiGroup Get orders info
      *
-     * @apiParam {Number} order_id unique order ID.
-     * @apiParam {Token} token your unique token.
+     * @apiParam {Number} order_id Unique order ID.
+     * @apiParam {Token}  token    Your unique token.
      *
-     * @apiSuccess {Number} version  Current API version.
+     * @apiSuccess {Number}  version  Current API version.
+     * @apiSuccess {Boolean} status  Status of the operation
+     * @apiSuccess {Object}   response                          Response object
      * @apiSuccess {String} payment_method     Payment method.
      * @apiSuccess {String} shipping_method  Shipping method.
      * @apiSuccess {String} shipping_address  Shipping address.
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
-     *
-     *      {
-     *          "response":
-     *              {
-     *                  "payment_method" : "Оплата при доставке",
-     *                  "shipping_method" : "Доставка с фиксированной стоимостью доставки",
-     *                  "shipping_address" : "проспект Карла Маркса 1, Днепропетровск, Днепропетровская область, Украина."
-     *              },
-     *          "status": true,
-     *          "version": 1.0
-     *      }
+     *     {
+     *         "response": {
+     *                 "payment_method": "Оплата при доставке",
+     *                 "shipping_method": "Доставка с фиксированной стоимостью доставки",
+     *                 "shipping_address": "проспект Карла Маркса 1, Днепропетровск, Днепропетровская область, Украина."
+     *         },
+     *         "status": true,
+     *         "version": 1.0
+     *     }
      * @apiErrorExample Error-Response:
-     *
-     *    {
-     *      "error": "Can not found order with id = 90",
-     *      "version": 1.0,
-     *      "Status" : false
-     *   }
+     *     HTTP/1.1 200 OK
+     *     {
+     *         "error": "Can not found order with id = 90",
+     *         "version": 1.0,
+     *         "status": false
+     *     }
      *
      */
-    if ( $mode == 'paymentanddelivery' ) {
+    if ($mode == 'paymentanddelivery') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['order_id']) && !empty($response['order_id']) ) {
+        if (!empty($response['order_id'])) {
             $order_id = $response['order_id'];
-            $oderInfo = fn_get_payment_and_shipping_by_id($order_id);
+            $orderInfo = fn_get_payment_and_shipping_by_id($order_id);
             if ($oderInfo['error'] == null) {
-                fn_answer(['version' => $API_VERSION, 'response' => $oderInfo['answer'], 'status' => true]);
+                fn_answer(['version' => $API_VERSION, 'response' => $orderInfo['answer'], 'status' => true]);
             } else {
                 fn_answer(['version' => $API_VERSION, 'error' => 'Can not found order with id = ' . $order_id, 'status' => false]);
             }
@@ -479,7 +440,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
-     *   {
+     *    {
      *         "status": true,
      *         "version": 1.0
      *    }
@@ -488,25 +449,25 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *     {
      *       "error": "Can not change address",
      *       "version": 1.0,
-     *       "Status" : false
+     *       "status" : false
      *     }
      *
      */
-    if ( $mode == 'changeorderdelivery' ) {
+    if ($mode == 'changeorderdelivery') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['order_id']) && !empty($response['order_id']) ) {
+        if (!empty($response['order_id'])) {
             $order_id = $response['order_id'];
-            $order = fn_get_order_by_id( $order_id );
-            if ( count($order) > 0 ) {
+            $order = fn_get_order_by_id($order_id);
+            if (count($order) > 0) {
                 $currentStatus = false;
-                if ( isset($response['address']) && !empty($response['address']) ) {
+                if (!empty($response['address'])) {
                     $currentStatus = fn_set_new_address_for_order_by_id($order_id, $response['address']);
                 }
-                if ( isset($response['city']) && !empty($response['city']) ) {
+                if (!empty($response['city'])) {
                     $currentStatus = fn_set_new_city_for_order_by_id($order_id, $response['city']);
                 }
                 fn_answer(['version' => $API_VERSION, 'status' => $currentStatus]);
@@ -540,7 +501,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
      * {
-     *   "Response"
+     *   "response"
      *   {
      *     "clients"
      *      {
@@ -560,37 +521,37 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *          }
      *      }
      *    },
-     *    "Status" : true,
+     *    "status" : true,
      *    "version": 1.0
      * }
      * @apiErrorExample Error-Response:
      * {
-     *      "Error" : "Not one client found",
+     *      "error" : "Not one client found",
      *      "version": 1.0,
-     *      "Status" : false
+     *      "status" : false
      * }
      *
      *
      */
-    if ( $mode == 'getclients' ) {
+    if ($mode == 'getclients') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
-        if (isset($response['page']) && (int)$response['page'] != 0 && (int)$response['limit'] != 0 && isset($response['limit'])) {
+        if (!empty($response['page']) && !empty($response['limit'])) {
             $page = $response['page'];
             $limit = $response['limit'];
         } else {
             $page = 0;
             $limit = 20;
         }
-        if (isset($response['sort']) && !empty($response['sort'])) {
+        if (!empty($response['sort'])) {
             $sort = $response['sort'];
         } else {
             $sort = 'date_added';
         }
-        if (isset($response['fio']) && !empty($response['fio']) ) {
+        if (!empty($response['fio'])) {
             $fio = $response['fio'];
         } else {
             $fio = '';
@@ -604,7 +565,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         fn_answer(['version' => $API_VERSION, 'response' => $arrayAnswer, 'status' => true]);
     }
 
-
     /**
      * @api {post} orderproducts  Get Order Products
      * @apiVersion 1.0.0
@@ -614,18 +574,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiParam {Token} token your unique token.
      * @apiParam {ID} order_id unique order id.
      *
-     * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {Url} image  Picture of the product.
-     * @apiSuccess {Number} quantity  Quantity of the product.
-     * @apiSuccess {String} name     Name of the product.
-     * @apiSuccess {String} model    Model of the product.
-     * @apiSuccess {Number} Price  Price of the product.
-     * @apiSuccess {Number} total_order_price  Total sum of the order.
-     * @apiSuccess {Number} total_price  Sum of product's prices.
-     * @apiSuccess {String} currency_code  currency of the order.
-     * @apiSuccess {Number} shipping_price  Cost of the shipping.
-     * @apiSuccess {Number} total  Total order sum.
-     * @apiSuccess {Number} product_id  unique product id.
+     * @apiSuccess {Number}  version  Current API version.
+     * @apiSuccess {Array[]} response                             Array with content response.
+     * @apiSuccess {Array[]} response.products                    Array with products.
+     * @apiSuccess {Url}     response.products.image              Picture of the product.
+     * @apiSuccess {Number}  response.products.quantity           Quantity of the product.
+     * @apiSuccess {String}  response.products.name               Name of the product.
+     * @apiSuccess {String}  response.products.model              Model of the product.
+     * @apiSuccess {Number}  response.products.Price              Price of the product.
+     * @apiSuccess {Number}  response.products.total_order_price  Total sum of the order.
+     * @apiSuccess {Number}  response.products.total_price        Sum of product's prices.
+     * @apiSuccess {String}  response.products.currency_code      Сurrency of the order.
+     * @apiSuccess {Number}  response.products.shipping_price     Cost of the shipping.
+     * @apiSuccess {Number}  response.products.total              Total order sum.
+     * @apiSuccess {Number}  response.products.product_id         Unique product id.
+     * @apiSuccess {Array[]} response.products.options            Array options.
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
@@ -639,7 +602,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *                  "model": "P0222KUH4T",
      *                  "quantity" : 1,
      *                  "price" : 115.50,
-     *                  "product_id" : 427
+     *                  "product_id" : 427,
+     *                  "options": [
+     *                       {
+     *                           "Color": "Black/White/White"
+     *                       },
+     *                       {
+     *                           "Size": "Small"
+     *                       }
+     *                   ]
      *              },
      *              {
      *                  "image" : "http://magento_site_url/media/catalog/product/cache/1/thumbnail/200x200/9df78eab33525d08d6e5fb8d27136e95/h/d/hdd006_1.jpg",
@@ -647,7 +618,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *                  "model": "GGGHHIOJIJ33",
      *                  "quantity" : 3,
      *                  "price" : 45.00,
-     *                  "product_id" : 391
+     *                  "product_id" : 391,
+     *                  "options": [
+     *                       {
+     *                           "Color": "Black/White/White"
+     *                       },
+     *                       {
+     *                           "Size": "Small"
+     *                       }
+     *                   ]
      *               }
      *            ],
      *            "total_order_price":
@@ -670,22 +649,28 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *     {
      *          "error": "Can not found any products in order with id = 10",
      *          "version": 1.0,
-     *          "Status" : false
+     *          "status" : false
      *     }
      *
      */
-    if ( $mode == 'orderproducts' ) {
+    if ($mode == 'orderproducts') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['order_id']) && !empty($response['order_id']) ) {
+
+        if (!empty($response['order_id'])) {
             $order_id = $response['order_id'];
-            $productItems = fn_get_product_info_by_id_order( $order_id );
+            // fn_get_order_by_id() is scoped to the token's company (vendor isolation);
+            // reject before touching products if the order isn't this account's.
+            if (empty(fn_get_order_by_id($order_id))) {
+                fn_answer(['version' => $API_VERSION, 'error' => 'Can not found any products in order with id = ' . $order_id, 'status' => false]);
+            }
+            $productItems = fn_get_product_info_by_id_order($order_id);
             fn_answer(['version' => $API_VERSION, 'response' => $productItems, 'status' => true]);
         } else {
-            fn_answer(['version' => $API_VERSION, 'error' => 'Can not found any products in order with id = '.$response['order_id'], 'status' => false]);
+            fn_answer(['version' => $API_VERSION, 'error' => 'Can not found any products in order with id = ' . $response['order_id'], 'status' => false]);
         }
     }
 
@@ -713,7 +698,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
      * {
-     *   "Response":
+     *   "response":
      *   {
      *       "product_id" : "392",
      *       "status": "Вкл.",
@@ -732,31 +717,38 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *           ]
      *       ]
      *   },
-     *   "Status" : true,
+     *   "status" : true,
      *   "version": 2.0
      * }
      * @apiErrorExample Error-Response:
      * {
-     *      "Error" : "Can not found product with id = 10",
+     *      "error" : "Can not found product with id = 10",
      *      "version": 2.0,
-     *      "Status" : false
+     *      "status" : false
      * }
      *
      *
      */
-    if ( $mode == 'productinfo' ) {
+    if ($mode == 'productinfo') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['product_id']) && !empty($response['product_id']) ) {
+
+        if (isset($response['lang_code'])) {
+            $lang_code = $response['lang_code'];
+        } else {
+            $lang_code = CART_LANGUAGE;
+        }
+
+        if (!empty($response['product_id'])) {
             $product_id = $response['product_id'];
-            $productItems = fn_get_product_info_by( $product_id );
-            if ( $productItems !== '' ) {
+            $productItems = fn_get_product_info_by($product_id, $lang_code);
+            if ($productItems !== '') {
                 fn_answer(['version' => $API_VERSION_SECOND, 'response' => $productItems, 'status' => true]);
             } else {
-                fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'Can not found order with id = '.$product_id, 'status' => false]);
+                fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'Can not found order with id = ' . $product_id, 'status' => false]);
             }
         } else {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'You have not specified ID', 'status' => false]);
@@ -788,7 +780,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
      * {
-     *   "Response":
+     *   "response":
      *   {
      *      "products":
      *      {
@@ -814,37 +806,37 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *           }
      *      }
      *   },
-     *   "Status" : true,
+     *   "status" : true,
      *   "version": 2.0
      * }
      * @apiErrorExample Error-Response:
      * {
-     *      "Error" : "Not one product not found",
+     *      "error" : "Not one product not found",
      *      "version": 2.0,
-     *      "Status" : false
+     *      "status" : false
      * }
      *
      *
      */
-    if ( $mode == 'productslist' ) {
+    if ($mode == 'productslist') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => $error, 'status' => false]);
         }
-        if (isset($response['page']) && (int)$response['page'] != 0 && (int)$response['limit'] != 0 && isset($response['limit'])) {
-            $page = $response['page'] = ($response['page'] * $response['limit']) - $response['limit'];
+        if (!empty($response['page']) && !empty($response['limit'])) {
+            $page = $response['page'] = $response['page'] * $response['limit'] - $response['limit'];
             $limit = $response['limit'];
         } else {
             $page = 0;
             $limit = 20;
         }
-        if ( isset($response['name']) && !empty($response['name']) ) {
+        if (!empty($response['name'])) {
             $name = $response['name'];
         } else {
             $name = '';
         }
-        $productList['products'] = fn_get_product_list( $page, $limit, $name );
+        $productList['products'] = fn_get_product_list($page, $limit, $name);
         fn_answer(['version' => $API_VERSION_SECOND, 'response' => $productList, 'status' => true]);
     }
 
@@ -859,9 +851,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *
      * @apiSuccess {Number} version  Current API version.
      * @apiSuccess {Array} xAxis Period of the selected filter.
-     * @apiSuccess {Array} Clients Clients for the selected period.
-     * @apiSuccess {Array} Orders Orders for the selected period.
-     * @apiSuccess {String} currency_code  Default currency of the shop.
+     * @apiSuccess {Array} clients Clients for the selected period.
+     * @apiSuccess {Array} orders Orders for the selected period.
+     * @apiSuccess {String} currency_code Default currency of the shop.
      * @apiSuccess {Number} total_sales  Sum of sales of the shop.
      * @apiSuccess {Number} sale_year_total  Sum of sales of the current year.
      * @apiSuccess {Number} orders_total  Total orders of the shop.
@@ -913,17 +905,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *     {
      *       "error": "Unknown filter set",
      *       "version": 1.0,
-     *       "Status" : false
+     *       "status" : false
      *     }
      *
      */
-    if ( $mode == 'statistic' ) {
+    if ($mode == 'statistic') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['filter']) && !empty($response['filter']) ) {
+        if (!empty($response['filter'])) {
             $clients = fn_get_total_customers(['filter' => $response['filter']]);
             $orders = fn_get_total_orders(['filter' => $response['filter']]);
             $data = [];
@@ -939,7 +931,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $o = 0;
                         foreach ($clients as $value) {
                             $day = $value['timestamp'];
-                            $day = date("d", $day);
+                            $day = date('d', $day);
                             if ($day == $i) {
                                 $b = $b + 1;
                             }
@@ -947,7 +939,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $clients_for_time[] = $b;
                         foreach ($orders as $value) {
                             $day = $value['timestamp'];
-                            $day = date("d", $day);
+                            $day = date('d', $day);
                             if ($day == $i) {
                                 $o = $o + 1;
                             }
@@ -961,7 +953,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $o = 0;
                         foreach ($clients as $value) {
                             $hour = $value['timestamp'];
-                            $hour = date("h", $hour);
+                            $hour = date('h', $hour);
                             if ($hour == $i) {
                                 $b = $b + 1;
                             }
@@ -969,7 +961,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $clients_for_time[] = $b;
                         foreach ($orders as $value) {
                             $day = $value['timestamp'];
-                            $day = date("h", $day);
+                            $day = date('h', $day);
                             if ($day == $i) {
                                 $o = $o + 1;
                             }
@@ -983,7 +975,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $o = 0;
                         foreach ($clients as $value) {
                             $date = $value['timestamp'];
-                            $f = date("N", $date);
+                            $f = date('N', $date);
                             if ($f == $i) {
                                 $b = $b + 1;
                             }
@@ -991,7 +983,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $clients_for_time[] = $b;
                         foreach ($orders as $val) {
                             $day = $val['timestamp'];
-                            $day = date("N", $day);
+                            $day = date('N', $day);
                             if ($day == $i) {
                                 $o = $o + 1;
                             }
@@ -1005,7 +997,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $o = 0;
                         foreach ($clients as $value) {
                             $date = $value['timestamp'];
-                            $f = date("m", $date);
+                            $f = date('m', $date);
                             if ($f == $i) {
                                 $b = $b + 1;
                             }
@@ -1013,7 +1005,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $clients_for_time[] = $b;
                         foreach ($orders as $val) {
                             $day = $val['timestamp'];
-                            $day = date("m", $day);
+                            $day = date('m', $day);
                             if ($day == $i) {
                                 $o = $o + 1;
                             }
@@ -1024,11 +1016,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $data['xAxis'] = $hours;
                 $data['clients'] = $clients_for_time;
                 $data['orders'] = $orders_for_time;
-                $data['total_sales'] = "".get_total_sales();
-                $data['sale_year_total'] = "".get_total_sales(['this_year' => true]);
+                $data['total_sales'] = '' . fn_get_total_sales();
+                $data['sale_year_total'] = '' . fn_get_total_sales(['this_year' => true]);
                 $data['orders_total'] = fn_get_total_orders();
                 $data['clients_total'] = fn_get_total_customers();
-                $data['currency_code'] = "".fn_get_currencies_store();
+                $data['currency_code'] = '' . fn_get_currencies_store();
                 fn_answer(['version' => $API_VERSION, 'response' => $data, 'status' => true]);
             }
         } else {
@@ -1042,19 +1034,30 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiName orderinfo
      * @apiGroup Get orders info
      *
-     * @apiParam {Number} order_id unique order ID.
-     * @apiParam {Token} token your unique token.
+     * @apiParam   {Number}  order_id                         Unique order ID.
+     * @apiParam   {Token}   token                            Your unique token.
      *
-     * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {Number} order_number  Number of the order.
-     * @apiSuccess {String} fio     Client's FIO.
-     * @apiSuccess {String} status  Status of the order.
-     * @apiSuccess {String} email  Client's email.
-     * @apiSuccess {Number} phone  Client's phone.
-     * @apiSuccess {Number} total  Total sum of the order.
-     * @apiSuccess {String} currency_code  Default currency of the shop.
-     * @apiSuccess {Date} date_added  Date added of the order.
-     * @apiSuccess {Array} statuses  Statuses list for order.
+     * @apiSuccess {Number}  version                          Current API version.
+     * @apiSuccess {Array[]} response                         Array with content response.
+     * @apiSuccess {Number}  response.order_number            Number of the order.
+     * @apiSuccess {String}  response.fio                     Client's FIO.
+     * @apiSuccess {String}  response.status                  Status of the order.
+     * @apiSuccess {String}  response.email                   Client's email.
+     * @apiSuccess {Number}  response.phone                   Client's phone.
+     * @apiSuccess {Number}  response.total                   Total sum of the order.
+     * @apiSuccess {String}  response.currency_code           Default currency of the shop.
+     * @apiSuccess {Date}    response.date_added              Date added of the order.
+     * @apiSuccess {Array}   statuses                         Statuses list for order.
+     * @apiSuccess {String}  statuses.name                    Status name.
+     * @apiSuccess {String}  statuses.order_status_id         Order id.
+     * @apiSuccess {String}  statuses.language_id             Language id.
+     *
+     * @apiSuccess {Array}   options                          Options list for order.
+     * @apiSuccess {String}  options.optionId                 Option id.
+     * @apiSuccess {String}  options.name                     Option name.
+     * @apiSuccess {Array}   options.values                   Option attributes.
+     * @apiSuccess {String}  options.value.variant_id         Variant id.
+     * @apiSuccess {String}  options.value.name               Variant name.
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
@@ -1087,7 +1090,53 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *                          "language_id": "1"
      *                       },
      *                    }
-     *          },
+     *              },
+     *               "options": [
+     *                    {
+     *                       "optionId": "3",
+     *                       "name": "Size",
+     *                       "values": [
+     *                           {
+     *                               "variant_id": "12",
+     *                               "name": "Small"
+     *                           },
+     *                           {
+     *                               "variant_id": "13",
+     *                               "name": "Medium"
+     *                           },
+     *                           {
+     *                               "variant_id": "14",
+     *                               "name": "Large"
+     *                           },
+     *                           {
+     *                               "variant_id": "15",
+     *                               "name": "X Large"
+     *                           },
+     *                           {
+     *                               "variant_id": "16",
+     *                               "name": "XX Large"
+     *                           }
+     *                       ]
+     *                   },
+     *                   {
+     *                       "optionId": "4",
+     *                       "name": "Color",
+     *                       "values": [
+     *                           {
+     *                               "variant_id": "17",
+     *                               "name": "Black/White/White"
+     *                           },
+     *                           {
+     *                               "variant_id": "18",
+     *                               "name": "Dark Navy/White/White"
+     *                           },
+     *                           {
+     *                               "variant_id": "19",
+     *                               "name": "White/Prime Green"
+     *                           }
+     *                       ]
+     *                   }
+     *               ]
      *      "status" : true,
      *      "version": 1.0
      * }
@@ -1097,36 +1146,147 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *     {
      *       "error" : "Can not found order with id = 5",
      *       "version": 1.0,
-     *       "Status" : false
+     *       "status" : false
      *     }
      */
-    if ( $mode == 'orderinfo' ) {
+    if ($mode == 'orderinfo') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
         $data = [];
-        if ( isset($response['order_id']) && !empty($response['order_id']) ) {
+
+        if (!empty($response['order_id'])) {
             $orderId = $response['order_id'];
             $orders = fn_get_order_by_id($orderId);
-            if ( count($orders) > 0 ) {
-                $orders = end($orders);
+
+            if (count($orders) > 0) {
+                $orders = $orders;
+
                 $data['order_number'] = $orders['order_id'];
-                $data['fio'] = $orders['b_firstname']. " " . $orders['b_lastname'];
+                if (!empty($orders['b_firstname'])) {
+                    $data['fio'] = $orders['b_firstname'] . ' ' . $orders['b_lastname'];
+                } else {
+                    $data['fio'] = $orders['firstname'] . ' ' . $orders['lastname'];
+                }
+
                 $data['email'] = $orders['email'];
                 $data['telephone'] = $orders['phone'];
                 $data['total'] = $orders['total'];
-                $data['currency_code'] = "".fn_get_currencies_store();
-                $data['date_added'] = date("Y-m-d H:m:s", $orders['timestamp']);
+                $data['currency_code'] = '' . fn_get_currencies_store();
+                $data['date_added'] = date('Y-m-d H:m:s', $orders['timestamp']);
                 $data['status'] = fn_get_name_order_status($orders['status']);
+//                $data['status'] = $orders['status'];
                 $data['statuses'] = fn_get_status_all_order();
                 $productId = get_productId_by_orderId($orderId);
                 $data['options'] = fn_get_product_options_by_id($productId);
+                $data['comment'] = $orders['notes'];
                 fn_answer(['version' => $API_VERSION, 'response' => $data, 'status' => true]);
             } else {
                 fn_answer(['version' => $API_VERSION, 'error' => 'Can not found order with id = ' . $orderId, 'status' => false]);
             }
+        } else {
+            fn_answer(['version' => $API_VERSION, 'error' => 'You have not specified ID', 'status' => false]);
+        }
+    }
+
+    /**
+     * @api {post} productoptions  Get product options
+     * @apiVersion 1.0.0
+     * @apiName productoptions
+     * @apiGroup Get product options
+     *
+     * @apiParam   {Number}  product_id                                Unique product ID.
+     * @apiParam   {Token}   token                                     Your unique token.
+     *
+     * @apiSuccess {Number}  version                                   Current API version.
+     * @apiSuccess {Array[]} response                                  Array with content response.
+     *
+     * @apiSuccess {Array}   response.options                          Options list for order.
+     * @apiSuccess {String}  response.options.optionId                 Option id.
+     * @apiSuccess {String}  response.options.name                     Option name.
+     * @apiSuccess {Array}   response.options.values                   Option attributes.
+     * @apiSuccess {String}  response.options.value.variant_id         Variant id.
+     * @apiSuccess {String}  response.options.value.name               Variant name.
+     *
+     * @apiSuccessExample Success-Response:
+     *     HTTP/1.1 200 OK
+     * {
+     *      "response" :
+     *          {
+     *               "options": [
+     *                    {
+     *                       "optionId": "3",
+     *                       "name": "Size",
+     *                       "values": [
+     *                           {
+     *                               "variant_id": "12",
+     *                               "name": "Small"
+     *                           },
+     *                           {
+     *                               "variant_id": "13",
+     *                               "name": "Medium"
+     *                           },
+     *                           {
+     *                               "variant_id": "14",
+     *                               "name": "Large"
+     *                           },
+     *                           {
+     *                               "variant_id": "15",
+     *                               "name": "X Large"
+     *                           },
+     *                           {
+     *                               "variant_id": "16",
+     *                               "name": "XX Large"
+     *                           }
+     *                       ]
+     *                   },
+     *                   {
+     *                       "optionId": "4",
+     *                       "name": "Color",
+     *                       "values": [
+     *                           {
+     *                               "variant_id": "17",
+     *                               "name": "Black/White/White"
+     *                           },
+     *                           {
+     *                               "variant_id": "18",
+     *                               "name": "Dark Navy/White/White"
+     *                           },
+     *                           {
+     *                               "variant_id": "19",
+     *                               "name": "White/Prime Green"
+     *                           }
+     *                       ]
+     *                   }
+     *               ]
+     *      "status" : true,
+     *      "version": 1.0
+     * }
+     *
+     * @apiErrorExample Error-Response:
+     *
+     *     {
+     *       "error" : "You have not specified ID",
+     *       "version": 1.0,
+     *       "status" : false
+     *     }
+     */
+
+    if ($mode == 'productoptions') {
+        $response = $_REQUEST;
+        $error = fn_check_token();
+        if ($error) {
+            fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
+        }
+
+        $data = [];
+        if (isset($response['product_id'])) {
+            $productId = (int) $response['product_id'];
+
+            $data['options'] =  fn_get_product_options_by_id($productId);
+            fn_answer(['version' => $API_VERSION, 'response' => $data, 'status' => true]);
         } else {
             fn_answer(['version' => $API_VERSION, 'error' => 'You have not specified ID', 'status' => false]);
         }
@@ -1167,7 +1327,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
      * {
-     *   "Response"
+     *   "response"
      *   {
      *      "orders":
      *      {
@@ -1213,75 +1373,79 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *       "total_sum": "2026.00",
      *       "max_price": "1405.00"
      *   },
-     *   "Status" : true,
+     *   "status" : true,
      *   "version": 1.0.0
      * }
      * @apiErrorExample Error-Response:
      *
      * {
      *      "version": 1.0.0,
-     *      "Status" : false
-     *
+     *      "status" : false
      * }
      *
      *
      */
-    if ( $mode == 'orders' ) {
+    if ($mode == 'orders') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
-        if (isset($response['page']) && (int)$response['page'] != 0 && (int)$response['limit'] != 0 && isset($response['limit'])) {
-            $page = $response['page'] = ($response['page'] * $response['limit']) - $response['limit'];
+        if (!empty($response['page']) && !empty($response['limit'])) {
+            $page = $response['page'] = $response['page'] * $response['limit'] - $response['limit'];
             $limit = $response['limit'];
         } else {
             $page = 0;
             $limit = 20;
         }
 
-//        $userId = fn_get_user_id_by_token( $_REQUEST['token'] );
-//        $companyId = fn_get_company_id_by_token( $userId );
-
-        if ( isset($response['fio']) || isset($response['order_status_id']) || isset($response['min_price'])
-            || isset($response['max_price']) || isset($response['date_min']) || isset($response['date_max']) ) {
+        if (isset($response['fio']) || isset($response['order_status_id']) || isset($response['min_price'])
+            || isset($response['max_price']) || isset($response['date_min']) || isset($response['date_max'])) {
             $filter = [];
-            if ( isset($response['fio']) && !empty($response['fio']) ) {
-                $filter['fio'] = $response['fio'];
+            if (!empty($response['fio'])) {
+                $filter['fio'] = trim($response['fio'], '\', "\\'); //'
             }
-            if ( isset($response['order_status_id']) && !empty($response['order_status_id']) ) {
+            if (!empty($response['order_status_id'])) {
                 $filter['order_status_id'] = $response['order_status_id'];
             }
-            if ( isset($response['min_price']) && !empty($response['min_price']) ) {
+            if (!empty($response['min_price'])) {
                 $filter['min_price'] = $response['min_price'];
-            } else $filter['min_price'] = 1;
-            if ( isset($response['max_price']) && !empty($response['max_price']) ) {
+            } else {
+                $filter['min_price'] = 1;
+            }
+            if (!empty($response['max_price'])) {
                 $filter['max_price'] = $response['max_price'];
-            } else $filter['max_price'] = fn_get_max_order_price();
-            if ( isset($response['date_min']) && !empty($response['date_min']) ) {
+            } else {
+                $filter['max_price'] = fn_get_max_order_price();
+            }
+            if (!empty($response['date_min'])) {
                 $filter['date_min'] = $response['date_min'];
             }
-            if ( isset($response['date_max']) && !empty($response['date_max']) ) {
+            if (!empty($response['date_max'])) {
                 $filter['date_max'] = $response['date_max'];
             }
-            $orders = fn_get_orders_castom(['filter' => $filter, 'page' => $page, 'limit' => $limit ]);
+            $orders = fn_get_orders_custom(['filter' => $filter, 'page' => $page, 'limit' => $limit]);
         } else {
-            $orders = fn_get_orders_castom(['page' => $page, 'limit' => $limit ]);
+            $orders = fn_get_orders_custom(['page' => $page, 'limit' => $limit]);
         }
 
         $response = [];
         $orders_to_response = [];
 
         foreach ($orders as $order) {
-
-            if ( isset($order['order_id']) && $order['order_id'] !== null ) {
+            if (!empty($order['order_id'])) {
                 $data['order_number'] = $order['order_id'];
                 $data['order_id'] = $order['order_id'];
-                $data['fio'] = $order['b_firstname'] . ' ' . $order['b_lastname'];
+
+                if (!empty($order['b_firstname'])) {
+                    $data['fio'] = $order['b_firstname'] . ' ' . $order['b_lastname'];
+                } else {
+                    $data['fio'] = $order['firstname'] . ' ' . $order['lastname'];
+                }
                 $data['status'] = fn_get_name_order_status($order['status']);
-                $data['total'] = "".$order['total'];
+                $data['total'] = '' . $order['total'];
                 $data['date_added'] = date('Y-m-d H:m:s', $order['timestamp']);
-                $data['currency_code'] = "".fn_get_currencies_store();
+                $data['currency_code'] = '' . fn_get_currencies_store();
                 $orders_to_response[] = $data;
             }
         }
@@ -1289,19 +1453,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $response['orders'] = $orders_to_response;
 
         $response['total_quantity'] = $orders['quantity'];
-        $response['currency_code'] = "".fn_get_currencies_store();
+        $response['currency_code'] = '' . fn_get_currencies_store();
         $response['total_sum'] = $orders['totalsumm'];
 
         $response['max_price'] = fn_get_max_order_price();
         $response['statuses'] = fn_get_status_all_order();
 
-        if ( empty($response['orders']) ) {
+        if (empty($response['orders'])) {
             $response['orders'] = [];
             fn_answer(['version' => $API_VERSION, 'response' => $response, 'status' => true]);
         } else {
             fn_answer(['version' => $API_VERSION, 'response' => $response, 'status' => true]);
         }
-
     }
 
     /**
@@ -1335,24 +1498,38 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *     {
      *       "error" : "Missing some params",
      *       "version": 1.0,
-     *       "Status" : false
+     *       "status" : false
      *     }
      *
      */
-    if ( $mode == 'changestatus' ) {
+
+    if ($mode == 'changestatus') {
+
         $response = $_REQUEST;
+
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['order_id']) && !empty($response['order_id']) && isset($response['status_id']) && !empty($response['status_id']) ) {
-            $statusId = fn_get_status_id_castom($response['status_id']);
-            if ( $statusId !== false ) {
-                fn_change_order_status($response['order_id'], $statusId, '');
+        if (!empty($response['order_id']) && !empty($response['status_id'])) {
+            // fn_get_order_by_id() is scoped to the token's company (vendor isolation);
+            // without this, any vendor token could change ANY company's order status.
+            if (empty(fn_get_order_by_id($response['order_id']))) {
+                fn_answer(['version' => $API_VERSION, 'error' => 'You have not specified ID', 'status' => false]);
+            }
+            $statusId = fn_get_status_id_custom($response['status_id']);
+
+            if ($statusId !== false) {
+                db_query('UPDATE ?:orders SET notes = ?s, status = ?s, updated_at = ?i WHERE order_id = ?i', $response['comment'],$statusId, TIME, $response['order_id']);
+                //fn_change_order_status($response['order_id'], $statusId, '');
+
                 $answer['name'] = fn_get_name_order_status($statusId);
                 $answer['date_added'] = date('Y-m-d H:m:s', time());
+                $answer['comment'] =$response['comment'];
                 fn_answer(['version' => $API_VERSION, 'response' => $answer, 'status' => true]);
-            } else fn_answer(['version' => $API_VERSION, 'error' => 'You have not specified status ID', 'status' => false]);
+            } else {
+                fn_answer(['version' => $API_VERSION, 'error' => 'You have not specified status ID', 'status' => false]);
+            }
         } else {
             fn_answer(['version' => $API_VERSION, 'error' => 'You have not specified ID', 'status' => false]);
         }
@@ -1388,33 +1565,34 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *     {
      *       "error" : "Missing some params",
      *       "version": 2.0,
-     *       "Status" : false
+     *       "status" : false
      *     }
      *
      */
-    if ( $mode == 'updateproduct' ) {
+    if ($mode == 'updateproduct') {
         $response = $_REQUEST;
-        if ( isset($response['description']) && !empty($response['description'])) {
+        if (!empty($response['description'])) {
             $response['description'] = $_POST['description'];
         }
 
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => $error, 'status' => false]);
         }
-        if ( ( ( Registry::get('settings.module_admin.general.is_multivendor') == 'Y' ) || ( Registry::get('addons.module-admin.is_multivendor') == 'Y' ) ) && isset($response['product_id']) && $response['product_id'] != 0 ) {
-            $userId = fn_get_user_id_by_token( $_REQUEST['token'] );
-            $company = fn_get_company_id_user_type_by_token( $userId );
-            if ( $company['user_type'] != 'A' ) {
-                $ids = db_get_field("SELECT product_id FROM ?:products WHERE product_id = ?i and company_id = ".$company['company_id'] ,$response['product_id']);
-                if ( !empty($ids) ) {
-                    fn_answer(['version' => $API_VERSION_SECOND, 'response' => fn_update_product_new($response), 'status' => true]);
-                } else fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'You have not specified ID', 'status' => false]);
+        $company_id = fn_get_vendor_company();
+        if ($company_id && !empty($response['product_id'])) {
+            $ids = db_get_field("SELECT product_id FROM ?:products WHERE product_id = ?i and company_id = " . $company_id, $response['product_id']);
+            if (!empty($ids)) {
+                fn_answer(['version' => $API_VERSION_SECOND, 'response' => fn_update_product_new($response), 'status' => true]);
+            } else {
+                fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'You have not specified ID', 'status' => false]);
             }
         }
-        if ( isset($response['product_id']) ) {
+        if (isset($response['product_id'])) {
             fn_answer(['version' => $API_VERSION_SECOND, 'response' => fn_update_product_new($response), 'status' => true]);
-        } else fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'You have not specified ID', 'status' => false]);
+        } else {
+            fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'You have not specified ID', 'status' => false]);
+        }
     }
 
     /**
@@ -1423,52 +1601,60 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      * @apiName getcategories
      * @apiGroup Category
      *
-     * @apiParam {Token} token your unique token.
+     * @apiParam {Token}  token       Your unique token.
+     * @apiParam {Number} category_id Category ID
      *
-     * @apiParam {array} Category list.
-     * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {Boolean} status  true.
+     * @apiSuccess {Object[]} response.categories        Array of categories
+     * @apiSuccess {Number}   response.categories.id     Category ID
+     * @apiSuccess {String}   response.categories.name   Category name
+     * @apiSuccess {Boolean}  response.categories.parent Category is root
+     * @apiSuccess {Number}   version                    Current API version.
+     * @apiSuccess {Boolean}  status                     Status of operation.
      *
-     *  HTTP/1.1 200 OK
-     *   {
-     *          "response":
-     *                  {
-     *                       "id": "165",
-     *                       "name": "Планшеты",
-     *                       "parent": false
-     *                       },
-     *                   {
-     *                       "id": "166",
-     *                       "name": "Электроника",
-     *                       "parent": true
-     *                   },
-     *          "status": true,
-     *          "version": 2.0
-     *   }
+     * @apiSuccessExample {json} Success-Response:
+     *     HTTP/1.1 200 OK
+     *     {
+     *         "response": {
+     *             "categories": [
+     *                 {
+     *                     "id": "165",
+     *                     "name": "Планшеты",
+     *                     "parent": false
+     *                 },
+     *                 {
+     *                     "id": "166",
+     *                     "name": "Электроника",
+     *                     "parent": true
+     *                 },
+     *             ]
+     *         },
+     *         "status": true,
+     *         "version": 2.0
+     *     }
      *
      * @apiErrorExample Error-Response:
      *
      *     {
      *       "error" : "Category list is empty",
      *       "version": 2.0,
-     *       "Status" : false
+     *       "status" : false
      *     }
      *
      */
-    if ( $mode == 'getcategories' ) {
+    if ($mode == 'getcategories') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => $error, 'status' => false]);
         }
         $list = [];
-        if ( $response['category_id'] == '-1' ) {
+        if ($response['category_id'] == '-1') {
             $list = fn_get_category_list_root();
         } else {
             $list = fn_get_category_list($response['category_id']);
         }
         $responseNew['categories'] = $list;
-        if ( !is_null($responseNew['categories']) ) {
+        if (!is_null($responseNew['categories'])) {
             fn_answer(['version' => $API_VERSION_SECOND, 'response' => $responseNew, 'status' => true]);
         } else {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'Category list is empty', 'status' => false]);
@@ -1500,50 +1686,37 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *     {
      *       "error" : "Not enough parameters",
      *       "version": 2.0,
-     *       "Status" : false
+     *       "status" : false
      *     }
      *
      */
-    if ( $mode == 'mainimage' ) {
+    if ($mode == 'mainimage') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['image_id']) && !empty($response['image_id']) &&
-            isset($response['product_id']) && !empty($response['product_id']) ) {
-
-            if ( ( ( Registry::get('settings.module_admin.general.is_multivendor') == 'Y' ) || ( Registry::get('addons.module-admin.is_multivendor') == 'Y' ) ) && isset($response['product_id']) && $response['product_id'] != 0 ) {
-                $userId = fn_get_user_id_by_token( $_REQUEST['token'] );
-                $company = fn_get_company_id_user_type_by_token( $userId );
-                if ( $company['user_type'] != 'A' ) {
-                    $ids = db_get_field("SELECT product_id FROM ?:products WHERE product_id = ?i and company_id = ".$company['company_id'] ,$response['product_id']);
-                    if ( !empty($ids) ) {
-                        $data = [ 'type' => 'A' ];
-                        $mainImage = db_query("UPDATE ?:images_links SET ?u WHERE object_id = ?i AND type = 'M'", $data, $response['product_id']);
-                        $data = [ 'type' => 'M' ];
-                        $mainImage = db_query("UPDATE ?:images_links SET ?u WHERE object_id = ?i AND detailed_id = ?i", $data, $response['product_id'], $response['image_id']);
-                        fn_answer(['version' => $API_VERSION_SECOND, 'status' => true]);
-                    } else fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'You have not specified ID', 'status' => false]);
-                }
+        if (!empty($response['image_id']) && !empty($response['product_id'])) {
+            $company_id = fn_get_vendor_company();
+            if ($company_id) {
+                $productItems = db_get_field("SELECT product_id FROM ?:products WHERE product_id = ?i and company_id = " . $company_id, $response['product_id']);
+            } else {
+                $productItems = fn_get_product_info_by($response['product_id']);
             }
 
-            $productItems = fn_get_product_info_by( $response['product_id'] );
-            if ( $productItems !== '' ) {
-                $data = [  'type' => 'A'  ];
-                $mainImage = db_query("UPDATE ?:images_links SET ?u WHERE object_id = ?i AND type = 'M'", $data, $response['product_id']);
-                $data = [  'type' => 'M' ];
-                $mainImage = db_query("UPDATE ?:images_links SET ?u WHERE object_id = ?i AND detailed_id = ?i", $data, $response['product_id'], $response['image_id']);
+            if (!empty($productItems)) {
+                $data = ['type' => 'A'];
+                $mainImage = db_query("UPDATE ?:images_links SET ?u WHERE object_type = 'product' AND object_id = ?i AND type = 'M'", $data, $response['product_id']);
+                $data = ['type' => 'M'];
+                $mainImage = db_query("UPDATE ?:images_links SET ?u WHERE object_type = 'product' AND object_id = ?i AND detailed_id = ?i", $data, $response['product_id'], $response['image_id']);
 
                 fn_answer(['version' => $API_VERSION_SECOND, 'status' => true]);
             } else {
-                fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'Can not found order with id = '.$response['product_id'], 'status' => false]);
+                fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'Can not found order with id = ' . $response['product_id'], 'status' => false]);
             }
-
         } else {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'Not enough parameters', 'status' => false]);
         }
-
     }
 
     /**
@@ -1571,57 +1744,92 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
      *     {
      *       "error" : "Not enough parameters",
      *       "version": 2.0,
-     *       "Status" : false
+     *       "status" : false
      *     }
      *
      */
-    if ( $mode == 'deleteimage' ) {
+    if ($mode == 'deleteimage') {
         $response = $_REQUEST;
         $error = fn_check_token();
-        if ($error !== null) {
+        if ($error) {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => $error, 'status' => false]);
         }
-        if ( isset($response['image_id']) && !empty($response['image_id']) &&
-            isset($response['product_id']) && !empty($response['product_id']) ) {
-
-            if ( ( ( Registry::get('settings.module_admin.general.is_multivendor') == 'Y' ) || ( Registry::get('addons.module-admin.is_multivendor') == 'Y' ) ) && isset($response['product_id']) && $response['product_id'] != 0 ) {
-                $userId = fn_get_user_id_by_token( $_REQUEST['token'] );
-                $company = fn_get_company_id_user_type_by_token( $userId );
-                if ( $company['user_type'] != 'A' ) {
-                    $ids = db_get_field("SELECT product_id FROM ?:products WHERE product_id = ?i and company_id = ".$company['company_id'] ,$response['product_id']);
-                    if ( !empty($ids) ) {
-                        fn_delete_main_image( $response );
-                    } else fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'You have not specified ID', 'status' => false]);
+        if (!empty($response['image_id']) && !empty($response['product_id'])) {
+            $company_id = fn_get_vendor_company();
+            if ($company_id) {
+                $ids = db_get_field("SELECT product_id FROM ?:products WHERE product_id = ?i and company_id = " . $company_id, $response['product_id']);
+                if (empty($ids)) {
+                    fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'You have not specified ID', 'status' => false]);
                 }
             }
-            $answer = fn_delete_main_image( $response );
+            $answer = fn_delete_main_image($response);
             fn_answer(['version' => $API_VERSION_SECOND, 'response' => $answer, 'status' => true]);
         } else {
             fn_answer(['version' => $API_VERSION_SECOND, 'error' => 'Not enough parameters', 'status' => false]);
         }
-
     }
-}
 
-function fn_check_token()
-{
-    if (!isset($_REQUEST['token']) || $_REQUEST['token'] == '') {
-        $error = 'You need to be logged!';
-    } else {
-        $tokens = fn_get_all_tokens();
-        if (count($tokens) > 0) {
-            foreach ($tokens as $token) {
-                if ($_REQUEST['token'] == $token['token']) {
-                    $error = null;
-                    break;
-                } else {
-                    $error = 'Token does not exist';
-                }
-            }
+    /**
+     * @api {post} getstorefront  Getstorefront
+     * @apiVersion 2.0.0
+     * @apiName getstorefront
+     * @apiGroup Storefront
+     *
+     * @apiParam {string} token your unique token.
+     *
+     * @apiSuccess {Number} version  Current API version.
+     * @apiSuccess {Boolean} status  true.
+     *
+     * @apiSuccessExample Success-Response:
+     *     HTTP/1.1 200 OK
+     *   {
+     *       "status": true,
+     *       "response": [
+     *             "cs-cart435mv.pixy.pro",
+     *             "cs-cart435mv.pixy.pro/simtech"
+     *             ],
+     *       "version": 2.0
+     *   }
+     *
+     * @apiErrorExample Error-Response:
+     *
+     *     {
+     *       "error" : "Token does not exist",
+     *       "version": 2.0,
+     *       "status" : false
+     *     }
+     *
+     */
+    if ($mode == 'getstorefront') {
+        $response = $_REQUEST;
+        $error = fn_check_token();
+        if ($error) {
+            fn_answer(['version' => $API_VERSION_SECOND, 'error' => $error, 'status' => false]);
         } else {
-            $error = 'You need to be logged!';
+            $answer = db_get_fields("SELECT url FROM ?:storefronts");
+            fn_answer(['version' => $API_VERSION_SECOND, 'response' => $answer, 'status' => true]);
         }
     }
 
-    return $error;
+    if ($mode == 'getlanguages') {
+        $response = $_REQUEST;
+        $error = fn_check_token();
+        if ($error) {
+            fn_answer(['version' => $API_VERSION_SECOND, 'error' => $error, 'status' => false]);
+        }
+
+        $languages = Languages::getAll();
+        $languages_result = [];
+        foreach ($languages as $value) {
+            if ($value['status'] == 'A') {
+                $languages_result[] = array(
+                    'lang_id' => $value['lang_id'],
+                    'lang_code' => $value['lang_code']
+                );
+            }
+        }
+
+        fn_answer(['version' => $API_VERSION_SECOND, 'response' => $languages_result, 'status' => true]);
+    }
 }
+
