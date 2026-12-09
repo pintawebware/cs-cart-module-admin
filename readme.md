@@ -1,3 +1,12 @@
+# Security fix (4.8.2, December 2026)
+
+This repository held the 2018 version of the add-on, which has serious security issues in the mobile API: customer
+accounts could log in to the admin API, loose token comparison, SQL injection in the order filters, and vendors could
+read or change other vendors' orders and images. Version 4.8.2 (this branch) closes them: admin/vendor-only login with
+an attempt limit, 256-bit expiring tokens, parameterised SQL, vendor scoping, TLS-verified push requests.
+**Update every installation** with `cs-cart-module-admin.zip` from this repository; log in again in the mobile app.
+Push notifications need the Pinta push-service key: define `MODULE_ADMIN_PINTA_API_KEY` in `config.local.php` (contact Pinta Web Ware).
+
 # Installation Instructions:
 
 1. Download add-on from github by [link](https://github.com/pintawebware/cs-cart-module-admin/releases/download/2.0/cs-cart-module-admin.zip)

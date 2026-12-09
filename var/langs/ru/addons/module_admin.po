@@ -4,10 +4,122 @@ msgstr "Project-Id-Version: tygh\n"
 "Language-Team: Russian\n"
 "Language: ru_RU\n"
 
-msgctxt "Addons::name::module-admin"
+msgctxt "Addons::name::module_admin"
 msgid "CS-CART MODULE ADMIN"
 msgstr "CS-CART MODULE ADMIN"
 
-msgctxt "SettingsOptions::module_admin::is_multivendor"
-msgid "Is the site a multi vendor ?"
-msgstr "Является ли сайт multi vendor ?"
+msgctxt "Languages::module_admin.devices"
+msgid "Devices"
+msgstr "Устройства"
+
+msgctxt "Languages::module_admin.token"
+msgid "Token"
+msgstr "Токен"
+
+msgctxt "Languages::module_admin.os"
+msgid "OS"
+msgstr "ОС"
+
+msgctxt "Languages::module_admin.device_name"
+msgid "Device Name"
+msgstr "Название устройства"
+
+msgctxt "Languages::module_admin.last_login"
+msgid "Last Login"
+msgstr "Последний вход"
+
+msgctxt "Languages::module_admin.device_model"
+msgid "Device model"
+msgstr "Модель устройства"
+
+msgctxt "Languages::module_admin.created_at"
+msgid "Created at"
+msgstr "Дата подключения"
+
+msgctxt "Languages::module_admin.device_deleted"
+msgid "Device has been deleted"
+msgstr "Устройство удалено"
+
+msgctxt "Languages::module_admin.error_deleting_device"
+msgid "Device has not been deleted"
+msgstr "Устройство не было удалено"
+
+msgctxt "Languages::module_admin.error_push_limit"
+msgid "The monthly limit for sending push notifications has been exceeded. To continue sending, purchase the premium version of the mobile application."
+msgstr "Превышен месячный лимит отправки push-уведомлений. Для продолжения отправки приобретите премиум-версию мобильного приложения."
+
+msgctxt "Languages::module_admin.summary_cron_hint"
+msgid "Call this URL from cron every 15 minutes. After the push time it builds yesterday's summary and sends one push per store per day. Keep the URL secret."
+msgstr "Вызывайте этот URL из cron каждые 15 минут. После времени push он строит сводку за вчера и отправляет один push на магазин в сутки. Держите URL в секрете."
+
+msgctxt "Languages::module_admin.mobile_menu"
+msgid "Mobile app connection (QR)"
+msgstr "Подключение мобильного приложения (QR)"
+
+msgctxt "Languages::module_admin.mobile_title"
+msgid "Mobile app connection (QR)"
+msgstr "Подключение мобильного приложения (QR)"
+
+msgctxt "Languages::module_admin.pair_intro"
+msgid "Create a one-time code for the logged-in administrator and scan the QR in the mobile app. The code works once and expires in 10 minutes; the admin password is not typed into the app."
+msgstr "Создайте одноразовый код для текущего администратора и отсканируйте QR в мобильном приложении. Код действует один раз и 10 минут; пароль администратора в приложении вводить не нужно."
+
+msgctxt "Languages::module_admin.pair_device_name"
+msgid "Device name (optional)"
+msgstr "Название устройства (необязательно)"
+
+msgctxt "Languages::module_admin.pair_create"
+msgid "Create connection"
+msgstr "Создать подключение"
+
+msgctxt "Languages::module_admin.pair_payload"
+msgid "Connection data (to paste if the QR cannot be scanned)"
+msgstr "Данные подключения (вставьте, если QR не сканируется)"
+
+msgctxt "Languages::module_admin.pair_code"
+msgid "Code"
+msgstr "Код"
+
+msgctxt "Languages::module_admin.pair_expires"
+msgid "valid for 10 minutes, single use"
+msgstr "действует 10 минут, одноразовый"
+
+msgctxt "Languages::module_admin.pair_error"
+msgid "Could not create the connection."
+msgstr "Не удалось создать подключение."
+
+msgctxt "Languages::module_admin.connections"
+msgid "Mobile connections"
+msgstr "Мобильные подключения"
+
+msgctxt "Languages::module_admin.connection_admin"
+msgid "Administrator"
+msgstr "Администратор"
+
+msgctxt "Languages::module_admin.connection_last_used"
+msgid "Last used"
+msgstr "Последнее использование"
+
+msgctxt "Languages::module_admin.connection_revoke"
+msgid "Revoke"
+msgstr "Отозвать"
+
+msgctxt "Languages::module_admin.connection_revoke_confirm"
+msgid "Revoke this connection? The app will have to be paired again."
+msgstr "Отозвать это подключение? Приложение придётся подключить заново."
+
+msgctxt "Languages::module_admin.connection_revoked"
+msgid "Connection revoked."
+msgstr "Подключение отозвано."
+
+msgctxt "Languages::module_admin.connection_not_found"
+msgid "Connection not found."
+msgstr "Подключение не найдено."
+
+msgctxt "Languages::module_admin.no_connections"
+msgid "No mobile connections yet."
+msgstr "Мобильных подключений пока нет."
+
+msgctxt "Languages::module_admin.never"
+msgid "never"
+msgstr "никогда"
