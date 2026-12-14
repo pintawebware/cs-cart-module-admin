@@ -3,43 +3,266 @@
     <id>module_admin</id>
     <name>CS-CART MODULE ADMIN</name>
     <description>CS-CART MODULE ADMIN</description>
-    <default_language>ru</default_language>
+    <default_language>en</default_language>
+    <has_icon>Y</has_icon>
+    <priority>500</priority>
+    <supplier>Pinta Webware</supplier>
+    <supplier_link>https://shop.pinta.pro/cs-cart</supplier_link>
     <status>active</status>
-    <version>2.0</version>
-    <settings edition_type="ROOT,MULTIVENDOR">
+    <version>4.8.5</version>
+    <compatibility>
+        <core_version from="4.19.0" to="4.19.*" />
+    </compatibility>
+    <settings edition_type="ROOT,ULTIMATE,MULTIVENDOR">
         <sections>
-            <section id="general">
+            <section id="general" translate="title">
+                <name>General</name>
                 <items>
-
-                    <item id="is_multivendor">
+                    <item id="module_admin">
+                        <type>template</type>
+                        <default_value>manage.tpl</default_value>
+                    </item>
+                    <item id="token_ttl_days" edition_type="ROOT">
+                        <name>Mobile API token lifetime (days)</name>
+                        <type>input</type>
+                        <default_value>30</default_value>
+                        <translations>
+                            <item lang="ru">Срок жизни токена мобильного API (дни)</item>
+                            <item lang="uk">Термін дії токена мобільного API (дні)</item>
+                        </translations>
+                    </item>
+                    <item id="login_max_attempts" edition_type="ROOT">
+                        <name>Failed logins per account before lockout</name>
+                        <type>input</type>
+                        <default_value>5</default_value>
+                        <translations>
+                            <item lang="ru">Неудачных входов на аккаунт до блокировки</item>
+                            <item lang="uk">Невдалих входів на акаунт до блокування</item>
+                        </translations>
+                    </item>
+                    <item id="login_max_attempts_ip" edition_type="ROOT">
+                        <name>Failed logins per IP before lockout</name>
+                        <type>input</type>
+                        <default_value>20</default_value>
+                        <translations>
+                            <item lang="ru">Неудачных входов с одного IP до блокировки</item>
+                            <item lang="uk">Невдалих входів з однієї IP до блокування</item>
+                        </translations>
+                    </item>
+                    <item id="login_lockout_minutes" edition_type="ROOT">
+                        <name>Login lockout window (minutes)</name>
+                        <type>input</type>
+                        <default_value>15</default_value>
+                        <translations>
+                            <item lang="ru">Окно блокировки входа (минуты)</item>
+                            <item lang="uk">Вікно блокування входу (хвилини)</item>
+                        </translations>
+                    </item>
+                </items>
+            </section>
+            <section id="summary">
+                <name>AI daily summary</name>
+                <translations>
+                    <item lang="ru">AI-сводка за день</item>
+                    <item lang="uk">AI-зведення за день</item>
+                </translations>
+                <items>
+                    <item id="summary_status" edition_type="ROOT">
+                        <name>Enable AI daily summary</name>
                         <type>checkbox</type>
                         <default_value>N</default_value>
-                        <variants/>
+                        <translations>
+                            <item lang="ru">Включить AI-сводку за день</item>
+                            <item lang="uk">Увімкнути AI-зведення за день</item>
+                        </translations>
                     </item>
-
+                    <item id="summary_lang" edition_type="ROOT">
+                        <name>Summary language</name>
+                        <type>selectbox</type>
+                        <default_value>en</default_value>
+                        <variants>
+                            <item id="en"><name>English</name></item>
+                            <item id="ru"><name>Русский</name></item>
+                            <item id="uk"><name>Українська</name></item>
+                        </variants>
+                        <translations>
+                            <item lang="ru">Язык сводки</item>
+                            <item lang="uk">Мова зведення</item>
+                        </translations>
+                    </item>
+                    <item id="summary_time" edition_type="ROOT">
+                        <name>Push time, HH:MM (store time zone)</name>
+                        <type>input</type>
+                        <default_value>09:00</default_value>
+                        <translations>
+                            <item lang="ru">Время push, ЧЧ:ММ (часовой пояс магазина)</item>
+                            <item lang="uk">Час push, ГГ:ХХ (часовий пояс магазину)</item>
+                        </translations>
+                    </item>
+                    <item id="summary_stores" edition_type="ROOT">
+                        <name>Company ids to push for (comma separated, 0 = whole store)</name>
+                        <type>input</type>
+                        <default_value>0</default_value>
+                        <translations>
+                            <item lang="ru">ID компаний для push (через запятую, 0 = весь магазин)</item>
+                            <item lang="uk">ID компаній для push (через кому, 0 = весь магазин)</item>
+                        </translations>
+                    </item>
+                    <item id="summary_low_stock" edition_type="ROOT">
+                        <name>Low stock threshold</name>
+                        <type>input</type>
+                        <default_value>3</default_value>
+                        <translations>
+                            <item lang="ru">Порог малого остатка</item>
+                            <item lang="uk">Поріг малого залишку</item>
+                        </translations>
+                    </item>
+                    <item id="summary_stuck_statuses" edition_type="ROOT">
+                        <name>"Stuck" order statuses (codes, comma separated)</name>
+                        <type>input</type>
+                        <default_value>O,P</default_value>
+                        <translations>
+                            <item lang="ru">Статусы «застрявших» заказов (коды через запятую)</item>
+                            <item lang="uk">Статуси «застряглих» замовлень (коди через кому)</item>
+                        </translations>
+                    </item>
+                    <item id="ai_base_url" edition_type="ROOT">
+                        <name>AI provider base URL (OpenAI-compatible, https)</name>
+                        <type>input</type>
+                        <default_value>https://api.openai.com/v1</default_value>
+                        <translations>
+                            <item lang="ru">Базовый URL AI-провайдера (OpenAI-совместимый, https)</item>
+                            <item lang="uk">Базовий URL AI-провайдера (OpenAI-сумісний, https)</item>
+                        </translations>
+                    </item>
+                    <item id="ai_model" edition_type="ROOT">
+                        <name>AI model (empty = template text only)</name>
+                        <type>input</type>
+                        <default_value></default_value>
+                        <translations>
+                            <item lang="ru">AI-модель (пусто = только шаблонный текст)</item>
+                            <item lang="uk">AI-модель (порожньо = лише шаблонний текст)</item>
+                        </translations>
+                    </item>
+                    <item id="ai_key" edition_type="ROOT">
+                        <name>AI API key</name>
+                        <type>password</type>
+                        <default_value></default_value>
+                        <translations>
+                            <item lang="ru">API-ключ AI</item>
+                            <item lang="uk">API-ключ AI</item>
+                        </translations>
+                    </item>
+                    <item id="summary_cron" edition_type="ROOT">
+                        <name>Cron URL (run every 15 minutes)</name>
+                        <type>info</type>
+                        <handler>fn_module_admin_info_summary_cron</handler>
+                        <translations>
+                            <item lang="ru">Cron URL (запускать каждые 15 минут)</item>
+                            <item lang="uk">Cron URL (запускати кожні 15 хвилин)</item>
+                        </translations>
+                    </item>
+                </items>
+            </section>
+            <section id="low_stock">
+                <name>Low stock</name>
+                <translations>
+                    <item lang="ru">Малый остаток</item>
+                    <item lang="uk">Малий залишок</item>
+                </translations>
+                <items>
+                    <item id="low_stock_status" edition_type="ROOT">
+                        <name>Enable low stock push and API</name>
+                        <type>checkbox</type>
+                        <default_value>N</default_value>
+                        <translations>
+                            <item lang="ru">Включить push и API малого остатка</item>
+                            <item lang="uk">Увімкнути push та API малого залишку</item>
+                        </translations>
+                    </item>
+                    <item id="low_stock_threshold" edition_type="ROOT">
+                        <name>Low stock threshold (pieces)</name>
+                        <type>input</type>
+                        <default_value>3</default_value>
+                        <translations>
+                            <item lang="ru">Порог малого остатка (шт.)</item>
+                            <item lang="uk">Поріг малого залишку (шт.)</item>
+                        </translations>
+                    </item>
                 </items>
             </section>
         </sections>
     </settings>
     <queries>
+        <item for="install">DROP TABLE IF EXISTS `?:users_module_admin`</item>
         <item for="install">
             CREATE TABLE `?:users_module_admin` (
             `id` int(10) unsigned NOT NULL auto_increment,
             `user_id` mediumint(8) unsigned NOT NULL default '0',
             `token` mediumtext,
-            PRIMARY KEY (`id`)
-            ) ENGINE=MyISAM DEFAULT CHARSET=utf8
+            `issued` int(11) unsigned NOT NULL default '0',
+            `device_name` varchar(100) default NULL,
+            `last_used_at` int(11) unsigned NOT NULL default '0',
+            PRIMARY KEY (`id`),
+            KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         </item>
+        <item for="install">DROP TABLE IF EXISTS `?:module_admin_login_attempts`</item>
         <item for="install">
-            CREATE TABLE `?:users_devices_module_admin` (
+            CREATE TABLE `?:module_admin_login_attempts` (
             `id` int(10) unsigned NOT NULL auto_increment,
-            `user_id` mediumint(8) unsigned NOT NULL default '0',
-            `device_token` mediumtext,
-            `os_type` varchar(25) NOT NULL default '',
-            PRIMARY KEY  (`id`)
-            ) ENGINE=MyISAM DEFAULT CHARSET=utf8
+            `ip` varchar(45) NOT NULL default '',
+            `login_hash` char(64) NOT NULL default '',
+            `attempted` int(11) unsigned NOT NULL default '0',
+            PRIMARY KEY (`id`),
+            KEY `login_hash` (`login_hash`, `attempted`),
+            KEY `ip` (`ip`, `attempted`),
+            KEY `attempted` (`attempted`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         </item>
+        <item for="install">DROP TABLE IF EXISTS `?:module_admin_summary`</item>
+        <item for="install">
+            CREATE TABLE `?:module_admin_summary` (
+            `summary_id` int(10) unsigned NOT NULL auto_increment,
+            `company_id` int(11) unsigned NOT NULL default '0',
+            `summary_date` date NOT NULL,
+            `lang` varchar(5) NOT NULL,
+            `source` varchar(8) NOT NULL,
+            `fallback_reason` varchar(32) NOT NULL default '',
+            `data` mediumtext NOT NULL,
+            `created_at` int(11) unsigned NOT NULL default '0',
+            `pushed_at` int(11) unsigned default NULL,
+            PRIMARY KEY (`summary_id`),
+            UNIQUE KEY `uniq_summary` (`company_id`, `summary_date`, `lang`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        </item>
+        <item for="install">DROP TABLE IF EXISTS `?:module_admin_pairing`</item>
+        <item for="install">
+            CREATE TABLE `?:module_admin_pairing` (
+            `id` int(10) unsigned NOT NULL auto_increment,
+            `code_hash` char(64) NOT NULL default '',
+            `user_id` mediumint(8) unsigned NOT NULL default '0',
+            `device_name` varchar(100) NOT NULL default '',
+            `created_at` int(11) unsigned NOT NULL default '0',
+            `expires_at` int(11) unsigned NOT NULL default '0',
+            `used_at` int(11) unsigned NOT NULL default '0',
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `code_hash` (`code_hash`),
+            KEY `expires_at` (`expires_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        </item>
+        <item for="install">DROP TABLE IF EXISTS `?:module_admin_low_stock`</item>
+        <item for="install">
+            CREATE TABLE `?:module_admin_low_stock` (
+            `product_id` int(11) unsigned NOT NULL default '0',
+            `notified_at` int(11) unsigned NOT NULL default '0',
+            PRIMARY KEY (`product_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        </item>
+        <item for="uninstall">DROP TABLE IF EXISTS `?:module_admin_low_stock`</item>
+        <item for="uninstall">DROP TABLE IF EXISTS `?:module_admin_pairing`</item>
+        <item for="uninstall">DROP TABLE IF EXISTS `?:module_admin_summary`</item>
         <item for="uninstall">DROP TABLE IF EXISTS `?:users_module_admin`</item>
-        <item for="uninstall">DROP TABLE IF EXISTS `?:users_devices_module_admin`</item>
+        <item for="uninstall">DROP TABLE IF EXISTS `?:module_admin_login_attempts`</item>
     </queries>
 </addon>

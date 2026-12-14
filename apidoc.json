@@ -1,0 +1,15 @@
+{
+  "name": "CS-CART-MOBILE-ADMIN",
+  "version": "4.1.4",
+  "description": "Cs-cart mobile admin API",
+  "title": "CS-CART-MOBILE-ADMIN",
+  "sampleUrl": false,
+  "defaultVersion": "2.0.0",
+  "apidoc": "0.3.0",
+  "generator": {
+    "name": "apidoc",
+    "time": "2017-12-06T06:16:37.155Z",
+    "url": "",
+    "version": "0.17.6"
+  }
+}

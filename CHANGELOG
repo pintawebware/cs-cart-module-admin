@@ -1,0 +1,388 @@
+## 4.8.5 - 2026.12.11
+
+* The "Mobile app connection (QR)" page (Administration menu) has a Settings button that opens the add-on settings
+  (General: devices, token lifetime, login limits; AI daily summary; Low stock). Testers reached only the QR page from
+  the menu and took it for the whole settings screen; the add-on settings page itself was complete on 4.21.2. The
+  button is shown only to admins who may open `addons.update`, so vendor admins (who use the QR page) do not get a
+  dead link.
+
+## 4.8.4 - 2026.12.11
+
+* Add-on icon restored: `addon.xml` declares `<has_icon>Y</has_icon>`, but since 4.19 support (Dec 2025) the package
+  carried no `design/backend/media/images/addons/module_admin/icon.png` (the file was deleted in the
+  4.19 update), so the CS-Cart add-ons list showed a broken image. The official Pinta Webware icon
+  (150x150 PNG, the blue ship the other Pinta add-ons show) is back in the repo and in the install zip.
+
+## 4.8.3 - 2026.12.10
+
+* check.pinta.com.ua groundwork for the license move off Firebase (item 47). The add-on has no Firebase Realtime
+  Database access and no license / Pro logic (re-audited): it only calls check.pinta.com.ua for the site record and
+  devices (`/api/site`), device removal (`/api/device`), the push limit (`/api/site/push`) and the FCM access token
+  (`/api/auth`); pushes still go through FCM.
+* The four check.pinta.com.ua URL constants are built from one base URL, `https://check.pinta.com.ua` by default; a
+  stage server can be set with `define('PINTA_CHECK_URL', 'https://...');` in `local_conf.php`.
+* Every check.pinta.com.ua request sends `User-Agent: PintaMobileAdmin/<add-on version> (cs-cart/<CS-Cart version>)`,
+  so the server can see which add-on versions are still in the field. Request paths, query parameters and bodies are
+  unchanged (server API stays backward compatible).
+
+## 4.8.2 - 2026.12.08
+
+* Security fix: the push request to FCM (`fn_module_admin_send_curl`) switched TLS certificate verification off while
+  sending the OAuth access token as a bearer header, so anyone on the network path could read it and send pushes.
+  Verification is on now. A host with an outdated CA bundle must update it, or pushes are not delivered.
+* Security fix: `mainimage` / `deleteimage` matched image links by `object_id` only, so a vendor owning product N could
+  demote or delete the main image of category N (or another object with id N). They now match `object_type = 'product'`.
+* Audit of the whole mobile API (2026-12-08): every mode checks the token (exact match, active admin or vendor, expiry),
+  SQL is parameterised, ids are integers, vendor scoping holds otherwise.
+
+## 4.8.1 - 2026.10.14
+
+* Fix: the 3-character minimum for SKU prefix search in `module-admin.scan` counted bytes, so a 2-letter Cyrillic prefix
+  (4 bytes) ran a prefix search. It now counts characters (UTF-8). The 1..64 limit on `code` already counted characters.
+
+## 4.8.0 - 2026.10.14
+
+Release package. Consolidates everything since the last released version (4.2.4); details of each step are in the
+4.2.5 - 4.7.0 entries below. No functional change on top of 4.7.0, only the version number.
+
+* New: QR pairing - create a connection in Administration, scan the QR in the mobile app, no admin password needed;
+  list and revoke connected devices (also per company in Multi-Vendor)
+* New: AI daily summary - yesterday's orders, revenue, top products, stuck orders, abandoned carts and reviews as a
+  short text, plus one push a day; off by default, works from a template without an AI key
+* New: low stock - list of products and variations at or below a threshold, and a push once per product until it is
+  restocked; off by default
+* New: barcode / SKU scan lookup - find a product (SKU, EAN, UPC, ISBN, GTIN) or an order by a scanned code
+* Security hardening:
+  - SQL injection fixes in the order list filter and in product option updates
+  - vendor isolation in Multi-Vendor: order status, order products, client totals, order amounts and product options
+    are limited to the vendor's own company
+  - upload checks: file type is taken from the real content, not from the client-supplied name
+  - stronger tokens; tokens expire (default 30 days) and stop working when the admin is disabled, deleted or changes
+    the password; one token per login, so several devices no longer share one
+  - login rate limit per account and per IP
+  - authorization errors are HTTP 200 + `status:false` + `error_code` (`token_expired`, `token_invalid`,
+    `token_missing`, `too_many_attempts`)
+* Upgrading in place: re-upload the add-on zip (settings and language variables are re-imported); new tables and
+  columns are created on first use
+
+## 4.7.0 - 2026.10.14
+
+* New: find a product or an order by a scanned code, for the app's barcode scanner, see docs/mobile-scan-api.md
+  - endpoint `index.php?dispatch=module-admin.scan` (POST, token): `code` (1-64 chars) and optional `type`
+    `auto|sku|ean|upc|isbn|order`; returns up to 20 typed items (product or order) with the fields needed to open them
+    (deep link, name, sku, stock, price / status, total): exact match first, then SKU prefix
+  - products by SKU (`product_code`, variations included) and by EAN/UPC/ISBN/GTIN kept in a product feature whose name
+    says so (core has no barcode field); UPC-A / EAN-13 / GTIN-14 and ISBN-10 / ISBN-13 spellings match each other;
+    orders by order number; a vendor token (or a store-restricted admin) sees only its own company
+  - errors are HTTP 200 + `status:false` + `error_code`: `not_found`, `bad_code`, `bad_type`, `token_*`
+
+## 4.6.0 - 2026.10.14
+
+* New: low stock for the mobile app, see docs/mobile-low-stock-api.md
+  - endpoint `index.php?dispatch=module-admin.lowstock` (POST, token): products and variations at or below the
+    threshold, `page` / `limit` / `sort` by quantity, each with id, name, sku, quantity, threshold, deep link; a vendor
+    token sees only its company; errors are HTTP 200 + `error_code`
+  - new push event `low_stock` when an order or a product save leaves a product at or below the threshold, once per
+    product until it is back above (flag table `module_admin_low_stock`, created on upgrade too)
+  - settings "Low stock": enable (off by default) and threshold (3)
+
+## 4.5.0 - 2026.10.14
+
+* New: connect the mobile app by QR code instead of typing the admin password, the CS-Cart port of the OpenCart
+  module's feature, same contract: see docs/mobile-pairing-api.md
+  - Administration - "Mobile app connection (QR)" (also a button on the add-on settings page): "Create connection"
+    makes a one-time code (20 hex, 10 minutes, single use, stored only as a SHA-256 hash) for the logged-in admin and
+    shows the QR (drawn in the browser by the vendored qrcode.js, MIT; nothing leaves the store) plus the same data as
+    text; QR payload `{"v":1,"u":url,"c":code,"m":version}` with no token
+  - new endpoint `index.php?dispatch=module-admin.pair` (`code`, optional `device_name`) exchanges the code for a
+    per-device token (`expires_in` included); refusals are HTTP 200 + `status:false` + `error_code`
+    `pairing_invalid` / `pairing_expired` / `pairing_used` / `too_many_attempts` (10 calls per IP per 15 minutes);
+    parallel exchanges of one code give one token
+  - list of mobile connections (device, administrator, created, last used) with "Revoke"; password-login tokens are not
+    listed and not affected
+  - Multi-Vendor: a vendor admin can use the page and sees / revokes only connections of their own company
+  - password `login` is unchanged; password-login tokens and paired devices are pruned separately (10 each per
+    account); a code made before a password change is refused; restricted non-root admins manage only their own devices
+  - schema: `?:users_module_admin` + `device_name`, `last_used_at`; new table `?:module_admin_pairing`; both are
+    created on first use after an in-place upgrade (fresh installs get them from addon.xml); upgrade by re-uploading
+    the zip so the new language variables are imported
+
+## 4.4.0 - 2026.10.14
+
+* New: AI daily summary for the mobile app (`dailysummary` endpoint + `summarycron` push trigger), the CS-Cart
+  port of the OpenCart module's feature, same API contract: see docs/ai-daily-summary-api.md
+  - orders / revenue (statuses with "payment received") vs the same weekday a week earlier, top products, low
+    stock, stuck orders, abandoned carts (registered and guest), reviews (Product reviews or Comments and
+    reviews add-on; `available:false` without them); vendor-scoped in Multi-Vendor
+  - 4-6 bullets from a template (en/ru/uk) or from an OpenAI-compatible provider (settings: base URL, model,
+    key); only aggregates and product names are sent, the answer is dropped for the template if it has the wrong
+    shape or a number that is not in the data; cache table `?:module_admin_summary`
+  - cron URL with a secret in the add-on settings; one push per company per day after the configured time
+  - settings (root admin): enable, language, push time, company ids, low-stock threshold, stuck statuses, AI
+    base URL / model / key
+* AI cost guards: at most 60 summaries per hour may call the provider, product names sent to it are one line / 80
+  characters, the base URL must be plain https (or localhost http) without user-info; overlapping cron runs send
+  exactly one push
+* All errors of the new endpoints are HTTP 200 + `status:false` + `error_code`, like the rest of the API
+* Upgrading in place: re-upload the add-on (settings and language variables are re-imported); the cache table is
+  created on first use
+
+## 4.3.1 - 2026.10.14
+
+* Auth/permission errors of the mobile API are always HTTP 200 + `status:false` + `error_code`
+  (`token_expired`, `token_invalid`, `token_missing`, `too_many_attempts`); the 4.3.0 expired-token
+  response was HTTP 401, which installed app versions treat as a network failure. Error codes unchanged
+
+## 4.3.0 - 2026.10.14
+
+* Security: login attempt limit for the mobile API. Failed logins are counted per
+  account (existing or not, so account existence is not leaked) and per client IP
+  inside a sliding window; defaults 5 per account / 20 per IP / 15 minutes (the IP is
+  the socket address, not `X-Forwarded-For`; 0 turns the per-IP check off behind a proxy). A locked
+  client gets `status:false`, `error_code: too_many_attempts`, `retry_after` (seconds)
+  and a `Retry-After` header, and not even a correct password is checked meanwhile.
+  A successful login clears the account's counter
+* Security: mobile API tokens now expire (setting "Mobile API token lifetime",
+  default 30 days). An expired token gets `status:false` with `error_code: token_expired`
+  and must log in again. Each login mints its own token (up to 10 per account), so
+  several devices no longer share one never-expiring token
+* Security: tokens stop working when the admin is disabled (status switch, edit form,
+  or in the DB), deleted, or changes the password; a token issued before the last
+  password change is rejected even if the change bypassed the hooks. Re-enabling an
+  account does not resurrect its old tokens
+* Security: tokens are compared with `hash_equals()` on the exact value (the SQL `=`
+  matched an upper-cased token); other API errors now also carry `error_code`
+  (`token_missing`, `token_invalid`). HTTP status and the existing fields are unchanged
+* Security: login accepts only admin and vendor accounts (it relied on "not a customer")
+  and takes the token owner from the authenticated user instead of an email lookup
+* Security: Multi-Vendor — client totals (`total`, `quantity`, `completed`, `cancelled`
+  in `clientinfo` and `getclients`), `max_price` in `orders`, and product options
+  (`productoptions`, `productinfo`, `orderinfo`) are scoped to the requesting vendor
+  (a vendor saw all companies' totals for a shared customer, the highest order value
+  of the whole marketplace, and another vendor's product options)
+* Upgrading in place needs no reinstall: the new `issued` column and the
+  `?:module_admin_login_attempts` table are created on the first API request
+* New settings (root admin only): token lifetime, failed logins per account / per IP,
+  lockout window
+
+## 4.2.5 - 2026.10.14
+
+* Security: fixed IDOR in `changestatus` and `orderproducts` — a vendor token could
+  change the order status or read the product list of ANY company's order, not
+  only its own (missing ownership check against `fn_get_order_by_id`)
+* Security: fixed SQL injection in the `orders` list filter (`fio`, `min_price`,
+  `max_price`) — unescaped values let a vendor token's `max_price` filter bypass
+  its own company scoping and read other companies' orders
+* Security: fixed SQL injection in `updateproduct`'s product-options delete query
+  (`product_id` concatenated raw into the SQL string)
+* Security: `updateproduct`/image upload now derives the stored file's extension
+  from the detected image MIME type instead of the client-supplied filename — a
+  file that passed `getimagesize()` as a valid GIF could previously be stored
+  with a `.php` extension under the public `images/` directory
+* Security: mobile-admin auth tokens are now minted with `random_bytes()` (256-bit)
+  instead of `md5(mt_rand())` (32-bit, guessable)
+* Security: fixed IDOR in `deleteimage` — a vendor could delete another
+  company's product image by passing its own `product_id` with a victim's
+  `image_id` (the ownership check only covered `product_id`)
+* Security: fixed IDOR in `orders` — the vendor company scoping was only
+  applied when at least one filter param was sent; a plain unfiltered
+  `orders` call returned every company's orders to a vendor token
+
+## 4.2.4 - 2025.12.01
+
+* Updated to cs-cart version 4.19
+
+## 4.2.3 - 16.11.2024
+
+* Changing the functionality of sending push notifications for new requests
+* Output created_at in server time zone
+* Adding push limit check using api check.pinta.com.ua
+* Displaying a notification about exceeding the limit of sending push notifications
+
+## 4.2.2 - 19.11.2024
+
+* Fix for error getting list of products during search
+
+## 4.2.1 - 14.11.2024
+
+* Optimizing the deleteDevice method. Create a fn_module_admin_get_firebase_device_info method (instead of fn_module_admin_get_user_devices)
+* Adding functionality for counting the number of sent notifications
+
+## 4.2.0 - 11.09.2024
+
+* Changes to the functionality of sending push notifications for the Firebase Cloud Messaging API
+* Fixed the error of sending an extra notification when creating an order
+* Adding functionality for deleting devices
+* Removing deprecated functionality related to devices
+* Fixed fn_module_admin_place_order
+* Fixed fn_module_admin_add_discussion_post_post
+* Fix for getting lang_code if it is not passed in post
+
+## 4.1.5 - 17.06.2024
+
+* Fixing dataCategory variable error in fn_update_product_new function
+* Adding functionality for displaying and saving products in different languages
+* Changing version in xml file
+
+## 4.1.4 - 22.11.2023
+
+* Added translations for fr, es, de and uk
+
+## 4.1.3 - 26.12.2022
+
+* Fix function
+
+## 4.1.2 - 11.08.2021
+
+* Added icon and  author
+
+## 4.1.1
+
+* Fixed bug with adding products
+
+## 4.1
+
+* Fixed language variables
+* Fixed Device list
+
+## 4.0.1
+
+* Changed access key
+
+## 4.0
+
+* Added support for new authentication scheme
+
+## 3.9
+
+* Added a filter for orders. Filtering by order number and phone
+
+## 3.8
+
+* Added tranlations.
+* Added new events for notifications.
+
+## 3.7
+
+* Added device list and ne fields to device table.
+
+## 3.6
+
+* Chnaged push.
+
+## 3.5
+
+* Bug has been fixed.
+* New field in push has been added.
+
+## 3.4
+
+* Some bugs have been fixed.
+
+## 3.3
+
+* Generated apidoc.
+* Generated zip archive.
+* Fix bug.
+
+## 3.2
+
+* Chnaged apidoc.
+* Chnaged method orderproducts.
+
+## 3.1
+
+* Generated apidoc.
+* Added options to method UpdateProduct.
+* Added method Get product option.s
+
+## 3.0
+
+* Updated the way the multivendor mode is detected.
+
+## 2.9
+
+* Added multivendor support to get_total_orders and get_total_customers functions.
+
+## 2.8
+
+* Added new module archive.zip.
+* Added company id to the values returned by the method clientinfo.
+* Fixed bug in method get orders.
+* Added product options in method productinfo.
+
+## 2.7
+
+* Added product options in method orderinfo.
+
+## 2.6
+
+* Added sort order by order_id desc.
+* Fixed bug in place_order.
+
+## 2.5
+
+* Fixed bug for new version cs-cart multivendor.
+
+## 2.4
+
+* Updated README.
+
+## 2.3
+
+* Removed old files.
+* Fixed bug send push.
+
+## 2.2
+
+* Changed the upload of images for the product.
+
+## 2.1
+
+* Fixed uploading images for the product.
+
+## 2.0
+
+* Updated module for multi vendor site/
+
+## 1.9
+
+* Fixed bug.
+
+## 1.8
+
+* Added readme.
+* Renamed archive file.
+
+## 1.7
+
+* Changed config.
+
+## 1.6
+
+* Fixed bug install module.
+
+## 1.5
+
+* Fixed bug with sort.
+* Changed version module.
+
+## 1.4
+
+* Changed login method.
+
+## 1.3
+* Updated addon.xml version 2.0.
+* Added module admin.
+
+## 1.2
+
+* Added Apidoc.
+
+## 1.1
+
+* Added module.
+
+## 1.0
+
+* Init commit.

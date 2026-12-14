@@ -1,0 +1,24 @@
+Mobile Admin for CS-Cart - connector for the Pinta mobile admin app
+
+Run your store from your phone. This add-on connects your CS-Cart store to the Pinta mobile admin app for iOS and Android: orders, products, customers, statistics and push notifications, without opening the admin panel on a computer.
+
+Main features
+- Orders: browse, filter, open the order card, change the status.
+- Products: search, view and edit products, prices, stock and options.
+- Customers: customer list and customer card with order history.
+- Statistics: sales and order totals for the period you choose.
+- Push notifications: new order, order status change, new customer, new review.
+- Multi-Vendor: a vendor signs in with their own account and sees only their own company data.
+- Works with CS-Cart, CS-Cart Multi-Vendor and Ultimate editions.
+
+What's new in 4.8.0
+- Connect by QR code. Open Administration, create a connection, scan the QR code in the app. No admin password is typed on the phone, and you can disconnect any device from the same page.
+- AI daily summary. A short text about yesterday: orders, revenue, best-selling products, stuck orders, abandoned carts and reviews, plus one push notification a day. Off by default. It works from a built-in template, and an AI provider key is optional.
+- Low stock alerts. A list of products and variations at or below the threshold you set, and a push notification once per product until it is restocked. Off by default.
+- Barcode and SKU search. Scan a barcode in the app to find a product by SKU, EAN, UPC, ISBN or GTIN, or an order by its number.
+- Security hardening. Fixes for input-handling issues in order and product requests, strict separation of vendor data in Multi-Vendor, content-based checks of uploaded files, stronger access tokens that expire and are revoked when an account is disabled or its password changes, a limit on failed sign-in attempts, and clear error codes for authorization errors.
+
+Installation
+Download the archive, open Add-ons - Manage add-ons, press the plus button, choose Local, pick the archive and press Upload and install. When upgrading, upload the new archive over the installed add-on. After installation, open the add-on settings to turn on the optional features.
+
+Support: Pinta Webware, https://shop.pinta.pro/cs-cart
